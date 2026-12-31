@@ -1,0 +1,8 @@
+# Three.js 0.188.0（MIT，见 LICENSE）
+
+来源：npm 包 three@0.188.0 的 build/ 目录，未修改。SHA-256：
+
+```
+39285d39d35cc2200d6f702a4ecdd72289ee905fdc47efee823b3b254221e25d  three.module.js
+d1b39908842386771ba74ea324af1e0e9778f9c3667a95fb2e4bef07038519a7  three.core.js
+```

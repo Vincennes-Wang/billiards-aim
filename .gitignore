@@ -1,0 +1,20 @@
+# 密钥与隐私
+.env
+.env.*
+*.pem
+*.key
+private/
+legacy/
+
+# 模型文件
+*.onnx
+*.gguf
+*.safetensors
+
+# 测试成绩（只留在本机）
+results/
+
+# 本地产物
+node_modules/
+screenshots/
+.DS_Store
