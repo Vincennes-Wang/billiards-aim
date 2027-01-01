@@ -41,6 +41,7 @@ const chrome = spawn(CHROME, [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   '--no-first-run', '--enable-unsafe-swiftshader', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
+process.on('exit', () => chrome.kill()); // 某一部分失败时，其余 Chrome 也要关掉
 
 let ws;
 try {
@@ -211,7 +212,7 @@ const precision = (key) => async ({ run, viewport, tap, drag, shot, text, phase,
   assert.ok(copied.includes('devicePixelRatio：3') && copied.includes('844×390'));
   await shot(`${key}-5-summary`);
   await tap('#copy');
-  assert.equal(await text('#copy'), '已复制');
+  await waitText({ text }, '#copy', '已复制'); // 复制是异步的
   await tap('#again');
 };
 
