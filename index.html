@@ -6,16 +6,22 @@
 <meta name="theme-color" content="#15181c">
 <title>台球瞄准练习</title>
 <link rel="icon" href="data:,">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-title" content="台球瞄准">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <script type="importmap">
 {
   "imports": {
     "./src/camera.js": "./src/camera.js?v=e0682bc5fb",
-    "./src/config.js": "./src/config.js?v=e6c839cbb3",
-    "./src/course.js": "./src/course.js?v=d5c1e5194a",
+    "./src/chart.js": "./src/chart.js?v=6d6b07ffcd",
+    "./src/config.js": "./src/config.js?v=02e797f876",
+    "./src/course.js": "./src/course.js?v=7913f0c8fb",
+    "./src/daily.js": "./src/daily.js?v=20b64d314f",
     "./src/geometry.js": "./src/geometry.js?v=462eea1fe1",
     "./src/input.js": "./src/input.js?v=0c6bc17171",
     "./src/lesson.js": "./src/lesson.js?v=5c922a6cc6",
-    "./src/main.js": "./src/main.js?v=e61206a734",
+    "./src/main.js": "./src/main.js?v=9f6f453ab5",
     "./src/motion.js": "./src/motion.js?v=ea8cfcd760",
     "./src/scene.js": "./src/scene.js?v=4e35c559b3",
     "./src/session.js": "./src/session.js?v=4ea413ef0d",
@@ -25,7 +31,7 @@
   }
 }
 </script>
-<link rel="stylesheet" href="style.css?v=42f130bbc5">
+<link rel="stylesheet" href="style.css?v=034a0c0115">
 <script>
   // 手机上看不到控制台：出错时直接显示在页面上，方便截图。
   addEventListener('error', function (e) {
@@ -72,15 +78,30 @@
 <section id="menu" class="panel scroll">
   <button class="mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="body" d="M3 9v6h4l5 4V5L7 9z"/><path class="waves" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="cross" d="M16 9l6 6M22 9l-6 6"/></svg></button>
   <h1>台球瞄准练习</h1>
-  <p>七关学会看角度、找瞄点。从近袋的球开始，打不进会加提示。</p>
-  <button id="continue" class="primary"></button>
+  <p id="intro">七关学会看角度、找瞄点。从近袋的球开始，打不进会加提示。</p>
+  <button id="daily"></button>
+  <p id="daily-note"></p>
+  <button id="continue"></button>
   <div id="stages"></div>
-  <h2>自由练习</h2>
-  <p>随机球局，没有黄线，用白球中心瞄；点“提示”会出现黄线。所有球局按理想碰撞计算，未计球之间的摩擦。</p>
-  <div id="levels"></div>
-  <h2>精度测试</h2>
-  <p>拖动屏幕，让黄线对准半透明假想球的中心标记。每组 <span id="intro-count"></span> 次，偏差不超过 <span id="intro-tolerance"></span> 毫米为合格。</p>
-  <div id="views"></div>
+  <button id="more" aria-expanded="false" aria-controls="extra">更多</button>
+  <div id="extra" hidden>
+    <h2>自由练习</h2>
+    <p>随机球局，没有黄线，用白球中心瞄；点“提示”会出现黄线。所有球局按理想碰撞计算，未计球之间的摩擦。</p>
+    <div id="levels"></div>
+    <h2>成绩和备份</h2>
+    <p>成绩只存在这台手机，不上传。加到主屏：在 Safari 点“分享”，选“添加到主屏幕”。主屏图标和 Safari 的成绩不通用，先复制备份，再到新图标里粘贴恢复。</p>
+    <div class="actions">
+      <button id="history">进步曲线</button>
+      <button id="backup" data-native-click>复制备份</button>
+      <button id="restore" data-native-click>粘贴恢复</button>
+      <button id="clear">清除成绩</button>
+    </div>
+    <p id="data-note" aria-live="polite"></p>
+    <textarea id="backup-text" aria-label="备份文字" placeholder="“粘贴恢复”不能用时，长按这里粘贴，再点一次" autocomplete="off" spellcheck="false"></textarea>
+    <h2>精度测试</h2>
+    <p>拖动屏幕，让黄线对准半透明假想球的中心标记。每组 <span id="intro-count"></span> 次，偏差不超过 <span id="intro-tolerance"></span> 毫米为合格。</p>
+    <div id="views"></div>
+  </div>
 </section>
 
 <section id="result" class="strip" aria-live="polite">
@@ -109,6 +130,22 @@
   </div>
 </section>
 
+<section id="today" class="panel scroll">
+  <div>
+    <h1 id="today-title"></h1>
+    <p id="today-balls"></p>
+    <p id="today-advice"></p>
+    <div class="actions">
+      <button id="today-again" class="primary">再来 10 球</button>
+      <button id="today-exit">回菜单</button>
+    </div>
+  </div>
+  <figure>
+    <figcaption id="chart-note"></figcaption>
+    <svg id="chart" role="img"></svg>
+  </figure>
+</section>
+
 <section id="summary" class="panel scroll">
   <h1 id="summary-title"></h1>
   <dl>
@@ -126,6 +163,6 @@
 <div id="rotate"><p>请把手机横过来</p></div>
 <p id="error" hidden></p>
 
-<script type="module" src="src/main.js?v=e61206a734"></script>
+<script type="module" src="src/main.js?v=9f6f453ab5"></script>
 </body>
 </html>

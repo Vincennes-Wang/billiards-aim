@@ -11,6 +11,11 @@ import {
   CONTACTS, STAGES, TARGETS, TEST_STEP, afterPick, afterShot, courseLayout, drawAngle, judgeContact, loadStage,
   missAdvice, saveStage, startAim, startStep,
 } from './course.js';
+import {
+  beginSet, clearDaily, dailyLayout, dateKey, daysThisWeek, exportBackup, freshDaily, importBackup, loadDaily, reach,
+  recordBall, saveDaily, setFinished, unlockedAngles, weakSpot,
+} from './daily.js';
+import { drawChart, shortDate } from './chart.js';
 import { createScene } from './scene.js';
 import { createSound } from './sound.js';
 import { attachDrag, lockPage, reliableTaps } from './input.js';
@@ -23,13 +28,13 @@ const sound = createSound();
 const tolerance = aimTolerance(CONFIG);
 
 // phase：menu 菜单 / teach 课程讲解 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果
-//        replay 慢放 / pick 标接触点 / report 练习小结 / summary 精度测试整组结果
-// mode：course 分角度训练 / practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
+//        replay 慢放 / pick 标接触点 / report 练习小结 / today 每天 10 球小结 / summary 精度测试整组结果
+// mode：course 分角度训练 / daily 每天 10 球 / practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
 const state = {
   phase: 'menu', mode: 'test', viewKey: 'low', speed: 'coarse',
   layout: makeLayout(RIGHT, CONFIG), aim: 0, startedAt: 0, trials: [], voided: false,
   // 练习：本次第几题、进了几题。只算每题的第一次，只留在内存里。
-  levelKey: 'easy', question: 0, potted: 0, retrying: false,
+  levelKey: 'easy', question: 0, potted: 0, retrying: false, viewBefore: 'stand',
   answers: [], // 上次小结之后每题的第一次结果，也只留在内存里
   hint: 0, // 本题用到的提示：0 没有，1 进球线，2 假想球
   // 分角度训练
@@ -39,7 +44,8 @@ const state = {
   coachThen: null, // 顶部说明里的按钮点了以后做什么
   run: startStep(0, 0), // 关卡、步骤、辅助等，规则在 course.js
   outcome: null, side: LEFT, angle: 0, deck: [],
-  reached: loadStage(), // 打到第几关，只有这个数存在本机
+  reached: loadStage(), // 打到第几关，存在本机
+  daily: loadDaily(CONFIG), // 每天 10 球的难度和成绩，存在本机
   gap: null, // 击球动画里球杆离母球多远；null 表示没有球杆
   shot: null, // 刚打的这一杆，慢放用
   animation: 0, // 每次换球或退出时加一，让旧动画停下
@@ -51,8 +57,10 @@ const isPortrait = () => window.innerHeight > window.innerWidth;
 /** 黄色瞄准线。过关测试和自由练习瞄准时不画，出杆后或用了提示才画。 */
 function sightShown() {
   const { mode, phase, run, hint } = state;
+  if (phase === 'menu' || phase === 'today') return false; // 免得从面板后面透出来
   if (mode === 'test') return true;
   if (state.away || phase === 'pick') return false;
+  if (mode === 'daily') return phase !== 'aiming' || state.retrying;
   if (mode === 'course' && state.intro !== null) return false;
   if (phase !== 'aiming') return true;
   return mode === 'course' ? run.step < TEST_STEP || run.aid > 0 : hint > 0;
@@ -143,7 +151,10 @@ const STEP_COUNT = TEST_STEP + 1;
 function coach(text, action = null, then = null) {
   state.coachThen = then;
   const { stage, step } = state.run;
-  $('coach-title').textContent = state.intro !== null ? (stage ? '看角度' : '开始前') : `第 ${stage + 1} 关 ${step + 1}/${STEP_COUNT}`;
+  if (state.mode === 'daily') {
+    const { results, plan } = state.daily.set;
+    $('coach-title').textContent = state.retrying ? '再试' : `今天 ${results.length + 1}/${plan.length}`;
+  } else $('coach-title').textContent = state.intro !== null ? (stage ? '看角度' : '开始前') : `第 ${stage + 1} 关 ${step + 1}/${STEP_COUNT}`;
   $('coach-text').textContent = text;
   $('coach-action').hidden = !action;
   $('coach-action').textContent = action ?? '';
@@ -432,9 +443,179 @@ function showMenu() {
   $('continue').textContent = reached === 0 ? '从第 1 关开始'
     : reached < STAGES.length ? `继续：第 ${next + 1} 关 ${STAGES[next].label}` : '七关已过，再练接触点';
   $('continue').onclick = () => startStage(next);
+  showDailyEntry();
+  $('data-note').textContent = '';
+  resetRestore();
+  resetClear();
   for (const button of $('stages').children)
     button.classList.toggle('passed', Number(button.dataset.stage) < reached);
   setPhase('menu');
+}
+
+// ---- 每天 10 球 ----
+
+/** 菜单上的入口。今天没打完时它是主按钮。 */
+function showDailyEntry() {
+  const { daily, reached } = state;
+  const { set, days } = daily, today = dateKey();
+  const open = unlockedAngles(reached).length > 0;
+  const done = days.find((d) => d.date === today);
+  const playing = set?.date === today && !setFinished(set) && set.results.length > 0;
+  $('daily').hidden = !open;
+  $('daily').textContent = playing ? `接着打：第 ${set.results.length + 1}/${set.plan.length} 球`
+    : done ? '再来 10 球' : '今天的 10 球';
+  const week = days.length ? `这周练了 ${daysThisWeek(days, today)} 天 · 平均能打 ${reach(daily.levels, CONFIG)} 厘米` : '';
+  $('daily-note').textContent = !open ? '过了第 2 关，就能打每天 10 球。'
+    : done && !playing ? `今天打完了，进了 ${done.potted}/${done.total}。${week}` : week || '难度跟着你走：进了变远，没进变近。';
+  const main = open && (!done || playing);
+  $('daily').classList.toggle('primary', main);
+  $('continue').classList.toggle('primary', !main);
+  $('intro').hidden = open;
+  $('history').disabled = $('clear').disabled = !days.length && !set;
+}
+
+function startDaily() {
+  state.daily = beginSet(state.daily, dateKey(), unlockedAngles(state.reached), CONFIG);
+  saveDaily(state.daily);
+  setMode('daily');
+  Object.assign(state, { viewKey: 'stand', intro: null, retrying: false });
+  dailyBall();
+}
+
+function dailyBall() {
+  const { set, levels } = state.daily;
+  if (setFinished(set)) {
+    showToday();
+    return;
+  }
+  if (state.retrying) state.viewKey = state.viewBefore;
+  state.retrying = false;
+  state.angle = set.plan[set.results.length];
+  const layout = dailyLayout(state.angle, CONFIG.daily.distances[levels[state.angle].d], CONFIG);
+  placeBalls(layout);
+  state.aim = startAim(layout, CONFIG);
+  coachDaily();
+  setPhase('aiming');
+}
+
+function coachDaily() {
+  coach('找接触点，瞄两倍远。', '走过去看', () => walkBehind({
+    text: '正对袋口，红球离你最近的一点就是接触点。记住它。',
+  }, () => {
+    coachDaily();
+    setPhase('aiming');
+  }));
+}
+
+/** 重打同一球，画出接触点和两倍距离。不计数，也不影响难度。 */
+function retryDaily() {
+  const { layout } = state;
+  if (!state.retrying) state.viewBefore = state.viewKey;
+  Object.assign(state, { retrying: true, viewKey: 'low' }); // 俯身才看得清刻度，下一球再换回来
+  placeBalls(layout);
+  state.aim = startAim(layout, CONFIG);
+  scene.showContact(layout);
+  scene.showDouble(true);
+  coach('黄线对准第二段的末端。这次不计数。');
+  setPhase('aiming');
+}
+
+/** 出杆时就记下结果，中途退出也算数。 */
+function saveDailyBall(potted) {
+  const { daily, change } = recordBall(state.daily, potted, CONFIG);
+  Object.assign(state, { daily, change });
+  saveDaily(daily);
+}
+
+/** 结果条上的说明和按钮文字。 */
+function dailyResult(potted) {
+  const { layout, aim, angle, retrying, change, daily } = state;
+  const cm = CONFIG.daily.distances[daily.levels[angle].d] / 10;
+  const level = retrying || !change ? '' : change > 0 ? `下次远一点：${cm} 厘米。` : `下次近一点：${cm} 厘米。`;
+  return [`${angle}°：${potted ? `瞄${TARGETS[angle]}。` : missAdvice(layout, aim)}${level}`, setFinished(daily.set) ? '看小结' : '下一球'];
+}
+
+/** 小结和进步曲线。从菜单进来时，今天没打完就不显示进球数。 */
+function showToday() {
+  const { daily, reached } = state;
+  const { set, days } = daily, angles = unlockedAngles(reached);
+  const done = setFinished(set) && set.date === days.at(-1)?.date;
+  $('today-title').textContent = done ? `这 ${set.plan.length} 球，进了 ${set.results.filter(Boolean).length} 球` : '进步曲线';
+  $('today-balls').replaceChildren(...(done ? set.results : []).map((potted) => {
+    const ball = document.createElement('span');
+    ball.textContent = potted ? '✓' : '✗';
+    ball.className = potted ? '' : 'missed';
+    return ball;
+  }));
+  const weak = weakSpot(daily, angles);
+  $('today-advice').textContent = weak === null ? '几种角度差不多，继续。'
+    : `多练 ${weak}°：瞄${TARGETS[weak]}。现在打到离袋口 ${CONFIG.daily.distances[daily.levels[weak].d] / 10} 厘米，下一组会多出。`;
+  const describe = (d) => `${shortDate(d.date)}：平均 ${d.reach} 厘米，进 ${d.potted}/${d.total}`;
+  $('chart').toggleAttribute('hidden', days.length < 2);
+  $('chart-note').textContent = days.length < 2
+    ? `平均能打到离袋口 ${reach(daily.levels, CONFIG)} 厘米。再练一天，这里就有进步曲线。`
+    : '五种角度平均能打到离袋口多远（厘米）。点曲线看某一天。';
+  if (days.length > 1) drawChart($('chart'), days, (d) => { $('chart-note').textContent = describe(d); });
+  $('today-again').hidden = !angles.length;
+  $('today-again').textContent = set && !setFinished(set) && set.date === dateKey() ? '接着打' : '再来 10 球';
+  setPhase('today');
+}
+
+// ---- 备份和清除 ----
+
+let pending = null; // 已读到、等用户再点一次确认的备份
+function resetRestore() {
+  pending = null;
+  $('restore').textContent = '粘贴恢复';
+}
+function resetClear() {
+  delete $('clear').dataset.sure;
+  $('clear').textContent = '清除成绩';
+}
+
+async function copyBackup() {
+  const ok = await copyText(exportBackup(state.reached, state.daily), $('backup-text'));
+  $('data-note').textContent = ok ? '已复制。发给自己存好，或在新图标里点“粘贴恢复”。' : '复制失败，请长按下方文字复制。';
+  if (ok) $('backup-text').value = '';
+}
+
+async function restoreBackup() {
+  if (!pending) {
+    let text = $('backup-text').value.trim();
+    if (!text) {
+      try { text = await navigator.clipboard.readText(); } catch { /* 不允许读剪贴板时，请用户手动粘贴 */ }
+    }
+    pending = importBackup(text, CONFIG);
+    if (!pending) {
+      $('data-note').textContent = text ? '没认出来。请复制完整的备份文字。' : '读不到剪贴板。请长按下方框粘贴，再点一次。';
+      return;
+    }
+    if (state.reached || state.daily.days.length || state.daily.set) {
+      $('restore').textContent = '确定恢复？';
+      $('data-note').textContent = `备份里过了 ${pending.stage} 关，有 ${pending.daily.days.length} 天成绩。恢复会覆盖现在的进度。`;
+      return;
+    }
+  }
+  const { stage, daily } = pending;
+  Object.assign(state, { reached: stage, daily });
+  saveStage(stage);
+  saveDaily(daily);
+  $('backup-text').value = '';
+  showMenu();
+  $('data-note').textContent = '已恢复。';
+}
+
+function clearScores() {
+  if (!$('clear').dataset.sure) {
+    $('clear').dataset.sure = '1';
+    $('clear').textContent = '确定清除？';
+    $('data-note').textContent = '会删掉每天 10 球的全部成绩，不能撤销。关卡进度会保留。';
+    return;
+  }
+  state.daily = freshDaily();
+  clearDaily();
+  showMenu();
+  $('data-note').textContent = '已清除。';
 }
 
 // ---- 判断练习 ----
@@ -484,6 +665,7 @@ function showReport() {
 
 function shoot() {
   const shot = planShot(state.layout, state.aim, CONFIG);
+  if (state.mode === 'daily' && !state.retrying) saveDailyBall(shot.potted);
   if (shot.potted && !state.retrying && !state.hint) state.potted += 1;
   state.shot = shot;
   scene.setView(resultView());
@@ -561,8 +743,8 @@ function showAnswerMarks() {
   scene.showHint(0);
   scene.showGhost(true);
   scene.showAnswer({ object: layout.object, pocket: layout.pocket, contact: shot.hit?.contact, end: shot.end });
-  if (state.mode !== 'course') return;
-  if (STAGES[state.run.stage].read) {
+  if (state.mode === 'practice') return;
+  if (state.mode === 'daily' || STAGES[state.run.stage].read) {
     scene.showContact(layout);
     scene.showDouble(true);
   } else scene.showRuler(layout, state.angle);
@@ -590,6 +772,8 @@ function showAnswer({ hit, potted }) {
   $('slow').hidden = !hit;
   if (state.mode === 'course')
     [$('result-detail').textContent, $('next').textContent] = finishCourseBall(potted);
+  if (state.mode === 'daily')
+    [$('result-detail').textContent, $('next').textContent] = dailyResult(potted);
   setPhase('result');
 }
 
@@ -664,18 +848,22 @@ function showSummary() {
   setPhase('summary');
 }
 
-async function copyResult() {
-  const box = $('copy-text');
-  let ok = false;
+/** 复制文字。box 是页面上的文本框，复制不了时留给用户自己长按。 */
+async function copyText(text, box) {
+  box.value = text;
   try {
-    await navigator.clipboard.writeText(box.value);
-    ok = true;
+    await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     // 部分内置浏览器没有剪贴板 API，改用选中后复制。
     box.focus();
-    box.setSelectionRange(0, box.value.length);
-    ok = document.execCommand('copy');
+    box.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
   }
+}
+
+async function copyResult() {
+  const ok = await copyText($('copy-text').value, $('copy-text'));
   $('copy').textContent = ok ? '已复制' : '复制失败，请长按下方文字';
 }
 
@@ -713,6 +901,7 @@ $('next').addEventListener('click', () => {
     else nextQuestion();
   }
   else if (state.mode === 'course') courseNext();
+  else if (state.mode === 'daily') dailyBall();
   else if (state.trials.length < CONFIG.trialsPerSet) startTrial();
   else showSummary();
 });
@@ -731,7 +920,7 @@ for (const [index, stage] of STAGES.entries()) {
   $('stages').append(button);
 }
 $('slow').addEventListener('click', slowReplay);
-$('retry').addEventListener('click', () => startQuestion(state.layout, true));
+$('retry').addEventListener('click', () => (state.mode === 'daily' ? retryDaily() : startQuestion(state.layout, true)));
 $('coach-action').addEventListener('click', () => state.coachThen?.());
 $('mark').addEventListener('click', answerContact);
 $('hint').addEventListener('click', () => {
@@ -740,6 +929,18 @@ $('hint').addEventListener('click', () => {
 });
 $('view').addEventListener('click', () => setView(state.viewKey === 'stand' ? 'low' : 'stand'));
 $('exit').addEventListener('click', showMenu);
+$('daily').addEventListener('click', startDaily);
+$('today-again').addEventListener('click', startDaily);
+$('today-exit').addEventListener('click', showMenu);
+$('history').addEventListener('click', showToday);
+$('more').addEventListener('click', () => {
+  $('extra').hidden = !$('extra').hidden;
+  $('more').setAttribute('aria-expanded', String(!$('extra').hidden));
+  $('more').textContent = $('extra').hidden ? '更多' : '收起';
+});
+$('backup').addEventListener('click', copyBackup);
+$('restore').addEventListener('click', restoreBackup);
+$('clear').addEventListener('click', clearScores);
 $('report-next').addEventListener('click', nextQuestion);
 $('report-exit').addEventListener('click', showMenu);
 $('copy').addEventListener('click', copyResult);
@@ -771,7 +972,9 @@ for (const type of ['pointerup', 'touchend', 'click', 'keydown'])
   document.addEventListener(type, () => sound.wake(), { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => {
   checkInterruption();
-  if (!document.hidden && state.phase !== 'menu') sound.wake();
+  if (document.hidden) return;
+  if (state.phase === 'menu') showDailyEntry(); // 隔天回来要换成“今天的 10 球”
+  else sound.wake();
 });
 canvas.addEventListener('webglcontextrestored', draw);
 new ResizeObserver(resize).observe(canvas);

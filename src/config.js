@@ -26,6 +26,12 @@ export const CONFIG = {
     practicePots: 2, picksNeeded: 3, testBalls: 5, testNeeded: 4,
   },
 
+  // 每天 10 球。distances：红球离袋口的各档距离；连进 upAfter 球远一档，没进近一档，进球率会稳定在七成左右。
+  daily: {
+    balls: 10, upAfter: 2, distances: [140, 200, 280, 390, 540, 740, 1000],
+    cueToGhost: [300, 700], offAxisDeg: 10,
+  },
+
   questionsPerReport: 10, // 练习每几题出一次小结
 
   // 击球动画。速度：毫米/秒；时间：秒。

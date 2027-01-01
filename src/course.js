@@ -152,7 +152,7 @@ export function missAdvice(layout, aim) {
   return deviation * cutSide > 0 ? '瞄得离红球中心太近，再往外一点。' : '瞄得离红球中心太远，再往里一点。';
 }
 
-// 进度：只存打到第几关（从 0 数；等于关卡数表示全部过关）。不存成绩，不上传。
+// 进度：只存打到第几关（从 0 数；等于关卡数表示全部过关）。不上传。
 const KEY = 'billiards-aim.stage';
 
 export function loadStage(storage) {

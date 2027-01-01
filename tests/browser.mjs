@@ -4,11 +4,13 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
+import { loadavg, tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '../src/config.js';
 import { SOUNDS } from '../src/sound.js';
+import { ANGLES, dailyLayout, dateKey, freshDaily, loadDaily, planSet, saveDaily } from '../src/daily.js';
 import { DEG, LEFT, RIGHT, dist, randomLayout } from '../src/geometry.js';
 import { STAGES, contactOffset, courseLayout, drawAngle, startAim } from '../src/course.js';
 
@@ -16,7 +18,9 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHOTS = join(ROOT, 'screenshots');
 const CHROME = process.env.CHROME
   ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const TYPES = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const server = createServer(async (req, res) => {
@@ -30,10 +34,11 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = process.argv[2] ?? `http://127.0.0.1:${server.address().port}/`;
 
 await mkdir(SHOTS, { recursive: true });
+const running = new Set(); // 正在跑的部分
 setTimeout(() => {
-  console.error('浏览器检查超过 90 秒，已中止');
+  console.error(`浏览器检查超过 180 秒，已中止。没跑完：${[...running].join('，')}。系统负载 ${loadavg()[0].toFixed(0)}（平时约 30）`);
   process.exit(1);
-}, 90_000).unref();
+}, 180_000).unref(); // 平时约 1 分钟；电脑忙着别的事时会慢一倍，时限只用来发现卡死
 
 process.setMaxListeners(20); // 每个 Chrome 一个退出监听
 
@@ -46,7 +51,10 @@ const chrome = spawn(CHROME, [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   '--no-first-run', '--enable-unsafe-swiftshader', '--mute-audio', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
-process.on('exit', () => chrome.kill()); // 某一部分失败时，其余 Chrome 也要关掉
+process.on('exit', () => { // 某一部分失败时，其余 Chrome 也要关掉，临时目录也要删掉
+  chrome.kill('SIGKILL');
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 系统会清理临时目录 */ }
+});
 
 let ws;
 try {
@@ -176,6 +184,7 @@ const precision = (key) => async ({ pixels, run, viewport, tap, drag, shot, text
   await run('Math.random = () => 0.6; 0');
   const start = -1000 * Math.sin(3.8 * Math.PI / 180);
 
+  await tap('#more');
   await tap(`[data-view=${key}]`);
   assert.equal(await phase(), 'aiming');
   assert.equal(await stickSeen({ pixels }), false, '精度测试不画球杆');
@@ -253,6 +262,7 @@ const practice = async (page) => {
   };
   const thickSide = l.cutSide; // 右切时偏右 = 打厚
 
+  await tap('#more');
   await tap('[data-level=easy]');
   assert.equal(await phase(), 'aiming');
   await shot('practice-1-stand');
@@ -678,6 +688,7 @@ const hints = async (page) => {
   await run('Math.random = () => 0.6; 0');
   const l = randomLayout(CONFIG.levels.easy, CONFIG, () => 0.6);
   const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
+  await tap('#more');
   await tap('[data-level=easy]');
   assert.equal(await sight(), false, '自由练习默认没有黄线');
   await tap('#hint');
@@ -704,6 +715,7 @@ const report = async (page) => {
   const l = randomLayout(CONFIG.levels.easy, CONFIG, () => 0.6);
   const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
   const px = (mm) => (first - l.aimAngle + Math.asin(mm / dist(l.cue, l.ghost))) / DEG / CONFIG.dragDegPerPx.coarse;
+  await tap('#more');
   await tap('[data-level=easy]');
   for (let i = 1; i <= 10; i++) {
     if (i <= 2) await tap('#hint');
@@ -738,6 +750,7 @@ const report = async (page) => {
 const level = (key) => async (page) => {
   const { run, tap, drag, shot, text } = page;
   await run('{ let s = 7; Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647; } 0');
+  await tap('#more');
   await tap(`[data-level=${key}]`);
   for (let i = 0; i < 6; i++) {
     if (i === 0) await tap('#view'); // 第一题用俯身
@@ -750,6 +763,174 @@ const level = (key) => async (page) => {
     assert.equal(await text('#view'), '站立', '看完答案应回到所选视角');
     assert.match(await text('#progress'), new RegExp(`^${CONFIG.levels[key].label} · 第 ${i + 2} 题`));
   }
+};
+
+/** 写好本机数据后重新打开页面，随机数固定为 0.6。 */
+const reopen = async ({ run }, data = {}) => {
+  for (const [key, value] of Object.entries(data)) await run(`localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)}); 0`);
+  await run('document.body.dataset.old = 1; location.reload(); 0');
+  for (let i = 0; i < 100 && !(await run(`document.body?.dataset.phase === 'menu' && !document.body.dataset.old`)); i++) await sleep(100);
+  await run('Math.random = () => 0.6; 0');
+};
+/** 每天 10 球的成绩转成页面存的格式。 */
+const dailyText = (daily) => {
+  let text;
+  saveDaily(daily, { setItem: (_, v) => { text = v; } });
+  return text;
+};
+const storedDaily = async (page) => {
+  const text = await page.run(`localStorage.getItem('billiards-aim.daily')`);
+  return text && loadDaily(CONFIG, { getItem: () => text });
+};
+/** 打一球，偏差单位毫米，正 = 打厚。wait 为假时出杆后不等结果。 */
+const dailyShot = async (page, { angle, d = 0 }, thickMm, wait = true) => {
+  const l = dailyLayout(angle, CONFIG.daily.distances[d], CONFIG, () => 0.6);
+  const turn = startAim(l, CONFIG, () => 0.6) - l.aimAngle + Math.asin((thickMm * l.cutSide) / dist(l.cue, l.ghost));
+  await page.drag(Math.atan2(Math.sin(turn), Math.cos(turn)) / DEG / CONFIG.dragDegPerPx.coarse);
+  await page.tap('#confirm');
+  if (wait) await waitResult(page);
+};
+
+/** 每天 10 球：入口、没有黄线、再试不计数、出杆后退出也算数、重开接着打。 */
+const dailyPlay = async (page) => {
+  const { run, tap, shot, sight, text, phase } = page;
+  assert.equal(await run('daily.hidden'), true, '没过两关不显示入口');
+  assert.match(await text('#daily-note'), /过了第 2 关/);
+  await reopen(page, { 'billiards-aim.stage': '7' });
+  assert.equal(await text('#daily'), '今天的 10 球');
+  assert.deepEqual(await run(`[daily.className, document.getElementById('continue').className]`), ['primary', '']);
+  await shot('daily-1-menu');
+  const plan = planSet(freshDaily().levels, ANGLES, CONFIG, () => 0.6);
+  await tap('#daily');
+  assert.equal(await text('#coach-title'), '今天 1/10');
+  assert.doesNotMatch(await text('#coach-text'), /\d°/, '不应告诉角度');
+  assert.equal(await sight(), false, '不应有黄线');
+  await shot('daily-2-aim');
+  await tap('#coach-action');
+  await waitText(page, '#coach-action', '走回去');
+  await tap('#coach-action');
+  await waitText(page, '#coach-action', '走过去看');
+  assert.equal(await phase(), 'aiming');
+  await dailyShot(page, { angle: plan[0] }, 0);
+  assert.equal(await text('#result-deviation'), '进了');
+  assert.match(await text('#result-detail'), new RegExp(`^${plan[0]}°：瞄`));
+  await tap('#next');
+
+  assert.equal(await text('#coach-title'), '今天 2/10');
+  await dailyShot(page, { angle: plan[1] }, 12);
+  assert.equal(await text('#result-deviation'), '没进');
+  await shot('daily-3-miss');
+  const before = await storedDaily(page);
+  assert.deepEqual(before.set.results, [true, false]);
+  await tap('#retry');
+  assert.equal(await text('#coach-title'), '再试');
+  assert.equal(await sight(), true, '再试时有黄线');
+  await shot('daily-4-retry');
+  await dailyShot(page, { angle: plan[1] }, 0);
+  assert.equal(await text('#result-deviation'), '进了');
+  assert.deepEqual(await storedDaily(page), before, '再试不计数');
+  await tap('#next');
+
+  assert.equal(await text('#coach-title'), '今天 3/10');
+  assert.equal(await text('#view'), '俯身', '再试后应回到站立视角');
+  await dailyShot(page, { angle: plan[2] }, 12, false);
+  assert.equal(await phase(), 'rolling');
+  await tap('#exit'); // 看到要没进就退出，也算打过
+  assert.equal(await text('#daily'), '接着打：第 4/10 球');
+  await reopen(page);
+  assert.equal(await text('#daily'), '接着打：第 4/10 球', '重开后接着打');
+  await tap('#daily');
+  assert.equal(await text('#coach-title'), '今天 4/10');
+};
+
+/** 每天 10 球：打完一组、小结、曲线、备份、恢复、清除。 */
+const dailyData = async (page) => {
+  const { run, viewport, touch, tap, shot, text, phase } = page;
+  const today = dateKey(), ago = (n) => dateKey(new Date(Date.now() - n * 86400000));
+  const days = [24, 21, 20, 17, 15, 12, 9, 8, 5, 3, 1].map((n, i) => ({ date: ago(n), potted: 6 + i % 3, total: 10, reach: 14 + 3 * i - 4 * (i % 4 === 3) }));
+  const plan = [60, 15, 60, 30, 45, 0, 45, 60, 45, 30];
+  const daily = {
+    levels: { 0: { d: 4, run: 0 }, 15: { d: 3, run: 0 }, 30: { d: 2, run: 1 }, 45: { d: 2, run: 0 }, 60: { d: 1, run: 0 } },
+    days, set: { date: today, plan, results: [true, true, false, true, true, true, false, true, true] },
+  };
+  await reopen(page, { 'billiards-aim.stage': '7', 'billiards-aim.daily': dailyText(daily) });
+  const nine = daily.set.results;
+  daily.set.results = nine.slice(0, 8); // 第 9 球是 45°，没进时说明最长
+  await reopen(page, { 'billiards-aim.daily': dailyText(daily) });
+  await viewport(568, 320);
+  await tap('#daily');
+  await dailyShot(page, { angle: 45, d: 2 }, 12);
+  assert.match(await text('#result-detail'), /^45°：瞄得离红球中心太近，再往外一点。下次近一点：20 厘米。$/);
+  assert.ok(await run(`next.getBoundingClientRect().right <= innerWidth
+    && document.getElementById('inset').getBoundingClientRect().bottom <= result.getBoundingClientRect().top`), '小屏结果布局重叠');
+  await shot('daily-5-miss-small');
+  await viewport(844, 390);
+  daily.set.results = nine;
+  await reopen(page, { 'billiards-aim.daily': dailyText(daily) });
+  await tap('#daily');
+  assert.equal(await text('#coach-title'), '今天 10/10');
+  await dailyShot(page, { angle: 30, d: 2 }, 0);
+  assert.match(await text('#result-detail'), /下次远一点：39 厘米/);
+  assert.equal(await text('#next'), '看小结');
+  await shot('daily-5-last');
+  await tap('#next');
+  assert.equal(await phase(), 'today');
+  assert.equal(await text('#today-title'), '这 10 球，进了 8 球');
+  assert.equal(await run(`document.querySelectorAll('#today-balls .missed').length`), 2);
+  assert.match(await text('#today-advice'), /^多练 60°：瞄边缘外约 3\/8 个球。现在打到离袋口 20 厘米/);
+  await shot('daily-6-summary');
+  const box = await run(`(() => { const r = chart.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
+  await touch('touchStart', [[box[0] + box[2] * 0.1, box[1] + box[3] / 2]]);
+  await touch('touchEnd', []);
+  const [, month, day] = days[0].date.split('-').map(Number);
+  assert.equal(await text('#chart-note'), `${month}月${day}日：平均 14 厘米，进 6/10`);
+  await shot('daily-7-picked');
+  await viewport(568, 320);
+  assert.ok(await run(`(() => { const p = today.getBoundingClientRect(), b = document.getElementById('today-exit').getBoundingClientRect();
+    return p.top >= 0 && p.right <= innerWidth && b.bottom <= innerHeight; })()`), '小屏小结按钮看不到');
+  await shot('daily-8-small');
+  await viewport(844, 390);
+  await tap('#today-exit');
+  assert.equal(await text('#daily'), '再来 10 球');
+  assert.match(await text('#daily-note'), /^今天打完了，进了 8\/10。这周练了 \d 天 · 平均能打 36 厘米$/);
+  assert.deepEqual(await run(`[daily.className, document.getElementById('continue').className]`), ['', 'primary']);
+  await shot('daily-9-menu-done');
+  await run(`{ const now = Date.now() + 86400000, D = Date; globalThis.Date = class extends D { constructor(...a) { super(...(a.length ? a : [now])); } };
+    document.dispatchEvent(new Event('visibilitychange')); globalThis.Date = D; } 0`);
+  assert.equal(await text('#daily'), '今天的 10 球', '隔天从后台回来应刷新');
+
+  await tap('#more');
+  await tap('#backup');
+  await waitText(page, '#data-note', '已复制。发给自己存好，或在新图标里点“粘贴恢复”。');
+  await shot('daily-10-more');
+  const saved = await storedDaily(page);
+  assert.equal(saved.days.length, 12);
+  const backup = `台球瞄准备份 ${JSON.stringify({ stage: 7, daily: JSON.parse(dailyText(saved)) })}`;
+  await tap('#clear');
+  assert.ok(await storedDaily(page), '点一次不应清除');
+  assert.equal(await text('#clear'), '确定清除？');
+  await tap('#clear');
+  assert.equal(await stored(page), '{"billiards-aim.stage":"7"}');
+  assert.equal(await run(`document.getElementById('history').disabled`), true);
+
+  const paste = (value) => run(`document.getElementById('backup-text').value = ${JSON.stringify(value)}; 0`);
+  await paste('随便写的');
+  await tap('#restore');
+  await waitText(page, '#data-note', '没认出来。请复制完整的备份文字。');
+  await paste(backup);
+  await tap('#restore'); // 已有关卡进度，要再点一次
+  await waitText(page, '#restore', '确定恢复？');
+  assert.equal(await storedDaily(page), null);
+  await tap('#restore');
+  await waitText(page, '#data-note', '已恢复。');
+  assert.deepEqual(await storedDaily(page), saved);
+  await tap('#history');
+  assert.equal(await phase(), 'today');
+  assert.equal(await run(`chart.hasAttribute('hidden')`), false);
+
+  const manifest = await run(`fetch('manifest.json').then((r) => r.json())`);
+  for (const { src } of manifest.icons)
+    assert.equal(await run(`createImageBitmap(await (await fetch('${src}')).blob()).then((b) => b.width)`.replace(/^(.*)$/, '(async () => $1)()')), Number(src.match(/\d+/)[0]), src);
 };
 
 /** 手感：影子、球杆、声音、静音、慢放。 */
@@ -767,6 +948,7 @@ const feel = async (page) => {
   const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
   const px = (mm) => (first - l.aimAngle + Math.asin(mm * l.cutSide / dist(l.cue, l.ghost))) / DEG / CONFIG.dragDegPerPx.coarse;
 
+  await tap('#more');
   await tap('[data-level=easy]');
   await shot('feel-1-aim');
   assert.equal(await stickSeen(page), true, '瞄准时应有球杆');
@@ -853,6 +1035,7 @@ const sloppyTaps = async ({ run, touch, tap, text, phase }) => {
 
 const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
   // 双指缩放和拖动后，页面不能滚动或缩放。
+  await tap('#more');
   await tap('[data-view=low]');
   await touch('touchStart', [[300, 150], [500, 150]]);
   for (let i = 1; i <= 8; i++) await touch('touchMove', [[300 - i * 15, 150], [500 + i * 15, 150]]);
@@ -874,13 +1057,18 @@ try {
   const still = (part) => Object.assign((page) => part(page), { still: true, label: part.name || '其他' }); // 不播动画，更快
   // 耗时长的排前面；同时最多 6 个 Chrome，再多会争抢 CPU，反而更慢。
   const queue = [
-    courseMiss, feel, angleIntro, courseFirst, practice, contactDemo, sloppyTaps, pageLock,
-    sharp(precision('stand')), sharp(precision('low')), still(smallScreen), still(courseMixed), still(contactMarks),
+    courseMiss, feel, dailyPlay, angleIntro, courseFirst, practice, contactDemo, sloppyTaps, pageLock,
+    sharp(precision('stand')), sharp(precision('low')), still(smallScreen), still(courseMixed), still(contactMarks), still(dailyData),
     still(hints), still(report), still(level('medium')), still(level('hard')),
   ].filter((part) => !process.env.ONLY || (part.label ?? part.name) === process.env.ONLY);
   const parts = [];
   await Promise.all(Array.from({ length: 6 }, async () => {
-    while (queue.length) parts.push(await inChrome(queue.shift()));
+    while (queue.length) {
+      const part = queue.shift(), name = part.label ?? part.name;
+      running.add(name);
+      parts.push(await inChrome(part));
+      running.delete(name);
+    }
   }));
   console.log(`浏览器检查通过：${url}`);
   console.log(`请求 ${parts.reduce((a, b) => a + b.requests, 0)} 个，外部域名 0 个，控制台报错和警告 0 个。截图在 screenshots/`);
