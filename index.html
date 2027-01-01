@@ -6,7 +6,22 @@
 <meta name="theme-color" content="#15181c">
 <title>台球瞄准练习</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "./src/config.js": "./src/config.js?v=ed0c9ec022",
+    "./src/geometry.js": "./src/geometry.js?v=d061eb3c8c",
+    "./src/input.js": "./src/input.js?v=821f28444d",
+    "./src/main.js": "./src/main.js?v=fc33e00976",
+    "./src/motion.js": "./src/motion.js?v=faf0c7aa09",
+    "./src/scene.js": "./src/scene.js?v=08c1c27f16",
+    "./src/session.js": "./src/session.js?v=ef799803e5",
+    "./vendor/three/three.core.js": "./vendor/three/three.core.js?v=d1b3990884",
+    "./vendor/three/three.module.js": "./vendor/three/three.module.js?v=39285d39d3"
+  }
+}
+</script>
+<link rel="stylesheet" href="style.css?v=d2166d2430">
 <script>
   // 手机上看不到控制台：出错时直接显示在页面上，方便截图。
   addEventListener('error', function (e) {
@@ -75,6 +90,6 @@
 <div id="rotate"><p>请把手机横过来</p></div>
 <p id="error" hidden></p>
 
-<script type="module" src="src/main.js"></script>
+<script type="module" src="src/main.js?v=fc33e00976"></script>
 </body>
 </html>

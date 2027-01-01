@@ -73,5 +73,6 @@
 - 俯身看不到袋口时，击球后自动用站立视角看结果，下一题回到所选视角。
 
 ## 验证命令
+- 改过 `src/`、`style.css` 或 `vendor/` 后，先运行 `node tools/stamp.mjs` 更新文件指纹（漏了测试会失败）。
 - 单元测试：`node --test tests/*.test.mjs`
 - 浏览器检查：`node tests/browser.mjs`；检查线上版本：`node tests/browser.mjs <网址>`
