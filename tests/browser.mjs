@@ -204,10 +204,17 @@ const precision = (key) => async ({ run, viewport, tap, drag, shot, text, phase,
   await tap('#again');
 };
 
-const practice = async ({ run, viewport, tap, drag, shot, text, phase }) => {
+const waitResult = async ({ phase }) => {
+  for (let i = 0; i < 80 && (await phase()) !== 'result'; i++) await sleep(60);
+  assert.equal(await phase(), 'result', '动画没有结束');
+};
+
+const practice = async (page) => {
+  const { run, viewport, tap, drag, shot, text, phase } = page;
+  const confirm = async () => { await tap('#confirm'); await waitResult(page); };
   await shot('0-menu');
   await run('Math.random = () => 0.6; 0');
-  const l = randomLayout(CONFIG.practice, CONFIG, () => 0.6); // 与页面同一题
+  const l = randomLayout(CONFIG.levels.easy, CONFIG, () => 0.6); // 与页面同一题
   const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
   const dragTo = (mm) => { // 拖到指定偏差（正 = 偏右）需要的粗调像素
     const target = l.aimAngle - Math.asin(mm / dist(l.cue, l.ghost));
@@ -215,15 +222,19 @@ const practice = async ({ run, viewport, tap, drag, shot, text, phase }) => {
   };
   const thickSide = l.cutSide; // 右切时偏右 = 打厚
 
-  await tap('#practice');
+  await tap('[data-level=easy]');
   assert.equal(await phase(), 'aiming');
   await shot('practice-1-stand');
   await tap('#view');
   assert.equal(await text('#view'), '站立');
   await shot('practice-2-low');
 
+  assert.equal(await text('#progress'), '入门 · 第 1 题 · 已进 0');
   await drag(dragTo(0));
   await tap('#confirm');
+  assert.equal(await phase(), 'rolling');
+  await shot('practice-3-rolling');
+  await waitResult(page);
   assert.equal(await text('#result-deviation'), '进了');
   assert.match(await text('#result-detail'), /^正中/);
   await shot('practice-3-potted');
@@ -231,8 +242,9 @@ const practice = async ({ run, viewport, tap, drag, shot, text, phase }) => {
   for (const [mm, word, name] of [[6, '打厚了', 'thick'], [-6, '打薄了', 'thin']]) {
     await tap('#retry');
     assert.equal(await phase(), 'aiming');
+    assert.equal(await text('#progress'), '入门 · 第 1 题 · 再试，不计数');
     await drag(dragTo(mm * thickSide));
-    await tap('#confirm');
+    await confirm();
     assert.equal(await text('#result-deviation'), '没进');
     assert.ok((await text('#result-detail')).startsWith(`${word} 6.0 毫米`), await text('#result-detail'));
     await shot(`practice-4-${name}`);
@@ -240,25 +252,18 @@ const practice = async ({ run, viewport, tap, drag, shot, text, phase }) => {
 
   await tap('#retry');
   await drag(-l.cutSide * 200);
-  await tap('#confirm');
+  await confirm();
   assert.equal(await text('#result-deviation'), '没碰到目标球');
   await tap('#next');
+  assert.equal(await text('#progress'), '入门 · 第 2 题 · 已进 1');
 
   // 练习中转屏不换题，瞄准方向不变。
   await drag(dragTo(0));
   await viewport(390, 844);
   await viewport(844, 390);
-  await tap('#confirm');
+  await confirm();
   assert.match(await text('#result-detail'), /^正中/);
 
-  // 真随机数连做 15 题，不应报错。
-  await run('{ let s = 7; Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647; } 0');
-  for (let i = 0; i < 15; i++) {
-    await tap('#next');
-    await drag((i - 7) * 4);
-    await tap('#confirm');
-    assert.equal(await phase(), 'result');
-  }
   await viewport(568, 320);
   assert.ok(await run(`next.getBoundingClientRect().right <= innerWidth
     && document.getElementById('inset').getBoundingClientRect().bottom <= result.getBoundingClientRect().top`),
@@ -268,6 +273,24 @@ const practice = async ({ run, viewport, tap, drag, shot, text, phase }) => {
   await tap('#exit');
   assert.equal(await phase(), 'menu');
   await shot('practice-6-small-menu');
+};
+
+/** 每档难度用随机球局连做几题，不应报错。 */
+const level = (key) => async (page) => {
+  const { run, tap, drag, shot, text } = page;
+  await run('{ let s = 7; Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647; } 0');
+  await tap(`[data-level=${key}]`);
+  for (let i = 0; i < 6; i++) {
+    if (i === 0) await tap('#view'); // 第一题用俯身
+    await drag((i - 3) * 6);
+    if (i === 0) await shot(`level-${key}-1-low`);
+    await tap('#confirm');
+    await waitResult(page);
+    if (i === 0) await shot(`level-${key}-2-result`);
+    await tap('#next');
+    assert.equal(await text('#view'), '站立', '看完答案应回到所选视角');
+    assert.match(await text('#progress'), new RegExp(`^${CONFIG.levels[key].label} · 第 ${i + 2} 题`));
+  }
 };
 
 const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
@@ -289,7 +312,10 @@ const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
 };
 
 try {
-  const counts = await Promise.all([precision('stand'), precision('low'), practice, pageLock].map(inChrome));
+  const counts = await Promise.all([
+    precision('stand'), precision('low'), practice, pageLock,
+    level('medium'), level('hard'),
+  ].map(inChrome));
   console.log(`浏览器检查通过：${url}`);
   console.log(`请求 ${counts.reduce((a, b) => a + b)} 个，外部域名 0 个，控制台报错和警告 0 个。截图在 screenshots/`);
 } finally {

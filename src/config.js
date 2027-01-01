@@ -10,13 +10,15 @@ export const CONFIG = {
     cueToGhost: 1000,
   },
 
-  // 判断练习（入门）：范围内随机。offAxisDeg 是进袋方向偏离袋口轴线的最大角度。
-  practice: {
-    cutAngleDeg: [0, 30],
-    objectToPocket: [300, 500],
-    cueToGhost: [400, 1000],
-    offAxisDeg: 15,
+  // 判断练习的难度：范围内随机。offAxisDeg 是进袋方向偏离袋口轴线的最大角度。
+  levels: {
+    easy: { label: '入门', cutAngleDeg: [0, 30], objectToPocket: [300, 500], cueToGhost: [400, 1000], offAxisDeg: 15 },
+    medium: { label: '进阶', cutAngleDeg: [15, 45], objectToPocket: [500, 750], cueToGhost: [400, 1000], offAxisDeg: 15 },
+    hard: { label: '挑战', cutAngleDeg: [30, 60], objectToPocket: [750, 1000], cueToGhost: [400, 1000], offAxisDeg: 15 },
   },
+
+  // 击球动画。速度：毫米/秒；时间：秒。
+  motion: { cueSpeed: 1500, minObjectSpeed: 500, maxLegTime: 1.5, dropTime: 0.15, pause: 0.35 },
 
   startErrorDeg: { min: 2, max: 5 },
   trialsPerSet: 10,

@@ -1,8 +1,9 @@
 import { CONFIG } from './config.js';
 import {
   DEG, LEFT, RIGHT, makeLayout, initialAim, aimDeviation, aimTolerance,
-  randomLayout, layoutTolerance, strike, isPotted, hitThickness, cushionDistance,
+  randomLayout, layoutTolerance, hitThickness,
 } from './geometry.js';
+import { planShot, pocketInView } from './motion.js';
 import { createScene } from './scene.js';
 import { attachDrag, lockPage } from './input.js';
 import { summarize, formatDeviation, isPass, resultText } from './session.js';
@@ -12,11 +13,13 @@ const canvas = $('stage');
 const scene = createScene(canvas, CONFIG);
 const tolerance = aimTolerance(CONFIG);
 
-// phase：menu 菜单 / aiming 瞄准中 / result 单次结果 / summary 整组结果
+// phase：menu 菜单 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果 / summary 整组结果
 // mode：practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
 const state = {
   phase: 'menu', mode: 'test', viewKey: 'low', speed: 'coarse',
   layout: makeLayout(RIGHT, CONFIG), aim: 0, startedAt: 0, trials: [], voided: false,
+  // 练习：本次第几题、进了几题。只算每题的第一次，只留在内存里。
+  levelKey: 'easy', question: 0, potted: 0, retrying: false,
 };
 state.aim = state.layout.aimAngle;
 
@@ -62,7 +65,11 @@ function setView(viewKey) {
 
 // ---- 判断练习 ----
 
-function startQuestion(layout) {
+function startQuestion(layout, retrying = false) {
+  state.retrying = retrying;
+  if (!retrying) state.question += 1;
+  showScore();
+  setView(state.viewKey); // 看答案时可能临时换过视角
   state.layout = layout;
   // 从瞄准目标球中心开始，不提示答案在哪边附近。
   state.aim = Math.atan2(layout.object.y - layout.cue.y, layout.object.x - layout.cue.x);
@@ -74,31 +81,50 @@ function startQuestion(layout) {
   draw();
 }
 
-function startPractice() {
+function showScore() {
+  $('progress').textContent = `${CONFIG.levels[state.levelKey].label} · 第 ${state.question} 题 · `
+    + (state.retrying ? '再试，不计数' : `已进 ${state.potted}`);
+}
+
+const nextQuestion = () => startQuestion(randomLayout(CONFIG.levels[state.levelKey], CONFIG));
+
+function startPractice(levelKey) {
   setMode('practice');
-  setView('stand');
-  $('progress').textContent = '判断练习';
-  startQuestion(randomLayout(CONFIG.practice, CONFIG));
+  Object.assign(state, { levelKey, question: 0, potted: 0, viewKey: 'stand' });
+  nextQuestion();
+}
+
+function shoot() {
+  const shot = planShot(state.layout, state.aim, CONFIG);
+  if (shot.potted && !state.retrying) state.potted += 1;
+  // 俯身看不到袋口时，改用站立视角看结果。
+  if (!pocketInView(state.layout, state.aim, CONFIG.views[state.viewKey]))
+    scene.setView(CONFIG.views.stand);
+  setPhase('rolling');
+
+  const startedAt = performance.now();
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const frame = () => {
+    const t = reduced ? Infinity : (performance.now() - startedAt) / 1000;
+    if (t >= shot.duration + CONFIG.motion.pause) {
+      scene.setLayout(state.layout); // 球复位，方便对照答案
+      showAnswer(shot);
+      return;
+    }
+    scene.setBalls(shot.at(t));
+    render();
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
 }
 
 const THICKNESS = { thick: '打厚了', thin: '打薄了', left: '偏左', right: '偏右' };
 
-function showAnswer() {
+function showAnswer({ hit, potted, end }) {
   const { layout } = state;
-  const hit = strike(layout.cue, layout.object, state.aim, CONFIG.ballDiameter);
   const deviation = aimDeviation(layout.cue, layout.ghost, state.aim);
-  const potted = isPotted(layout, hit, CONFIG);
   const allowed = layoutTolerance(layout, CONFIG).toFixed(1);
 
-  let end = null;
-  if (potted) end = layout.pocket;
-  else if (hit) {
-    const d = cushionDistance(layout.object, hit.objectAngle, CONFIG);
-    end = {
-      x: layout.object.x + d * Math.cos(hit.objectAngle),
-      y: layout.object.y + d * Math.sin(hit.objectAngle),
-    };
-  }
   scene.showGhost(true);
   scene.showAnswer({ object: layout.object, pocket: layout.pocket, contact: hit?.contact, end });
 
@@ -148,7 +174,7 @@ function rotateAim(degreesToRight) {
 function confirmAim() {
   if (state.phase !== 'aiming' || state.voided) return;
   if (state.mode === 'practice') {
-    showAnswer();
+    shoot();
     return;
   }
   const deviation = aimDeviation(state.layout.cue, state.layout.ghost, state.aim);
@@ -228,12 +254,19 @@ $('nudge-left').addEventListener('click', () => rotateAim(-CONFIG.nudgeDeg));
 $('nudge-right').addEventListener('click', () => rotateAim(CONFIG.nudgeDeg));
 $('confirm').addEventListener('click', confirmAim);
 $('next').addEventListener('click', () => {
-  if (state.mode === 'practice') startQuestion(randomLayout(CONFIG.practice, CONFIG));
+  if (state.mode === 'practice') nextQuestion();
   else if (state.trials.length < CONFIG.trialsPerSet) startTrial();
   else showSummary();
 });
-$('practice').addEventListener('click', startPractice);
-$('retry').addEventListener('click', () => startQuestion(state.layout));
+for (const [key, level] of Object.entries(CONFIG.levels)) {
+  const button = document.createElement('button');
+  button.textContent = level.label;
+  button.dataset.level = key;
+  button.className = 'primary';
+  button.addEventListener('click', () => startPractice(key));
+  $('levels').append(button);
+}
+$('retry').addEventListener('click', () => startQuestion(state.layout, true));
 $('view').addEventListener('click', () => setView(state.viewKey === 'stand' ? 'low' : 'stand'));
 $('exit').addEventListener('click', () => setPhase('menu'));
 $('copy').addEventListener('click', copyResult);

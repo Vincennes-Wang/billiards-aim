@@ -9,7 +9,7 @@ import {
 const near = (a, b, eps = 1e-6, msg = '') =>
   assert.ok(Math.abs(a - b) <= eps, `${msg} 实际 ${a}，期望 ${b}`);
 const D = CONFIG.ballDiameter;
-const level = CONFIG.practice;
+const levels = Object.entries(CONFIG.levels);
 
 // 可重复的伪随机数，失败时能重现。
 const seeded = (s) => () => {
@@ -33,7 +33,7 @@ test('碰撞方向：手算基准', () => {
   assert.equal(strike(cue, { x: -1000, y: 0 }, 0, D), null, '目标球在身后');
 });
 
-test('随机球局 2000 个：都在台面内、参数在范围内、正确瞄准必进', () => {
+for (const [name, level] of levels) test(`${name}：随机球局 2000 个，都在台面内、参数在范围内、正确瞄准必进`, () => {
   const random = seeded(1);
   const seen = new Set();
   for (let i = 0; i < 2000; i++) {
@@ -51,7 +51,7 @@ test('随机球局 2000 个：都在台面内、参数在范围内、正确瞄�
   assert.equal(seen.size, 4, '两个角袋 × 左右切都应出现');
 });
 
-test('进袋判断和容差公式一致：容差内 6% 必进，超出 6% 必不进', () => {
+for (const [name, level] of levels) test(`${name}：进袋判断和容差公式一致，容差内 6% 必进，超出 6% 必不进`, () => {
   const random = seeded(2);
   for (let i = 0; i < 2000; i++) {
     const l = randomLayout(level, CONFIG, random);

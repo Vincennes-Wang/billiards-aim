@@ -50,9 +50,8 @@ button.primary, button[aria-pressed="true"] { background: var(--accent); color: 
 .panel.scroll, .panel.scroll * { touch-action: pan-y; }
 h1 { font-size: 21px; line-height: 1.25; margin-bottom: 8px; }
 h2 { margin-top: 16px; font-size: 15px; color: var(--muted); }
-#practice { width: 100%; margin-top: 12px; }
-#views, .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-#views button { flex: 1; }
+#levels, #views, .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+#levels button, #views button { flex: 1; }
 dl { display: flex; gap: 20px; }
 dt { font-size: 13px; color: var(--muted); }
 dd { margin: 0; font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -92,7 +91,7 @@ textarea {
 [data-mode="practice"][data-phase="result"] #progress { display: none; }
 [data-phase="menu"] #menu, [data-phase="summary"] #summary, [data-phase="result"] #result,
 [data-phase="aiming"] #controls, [data-phase="aiming"] #progress,
-[data-phase="result"] #progress { visibility: visible; }
+[data-phase="rolling"] #progress, [data-phase="result"] #progress { visibility: visible; }
 
 #rotate {
   position: absolute; inset: 0; display: none; place-items: center;

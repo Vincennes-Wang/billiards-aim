@@ -171,6 +171,12 @@ export function createScene(canvas, config) {
       yourPath(contact && answer.object, answer?.end);
     },
 
+    /** 动画中的球。drop 从 0 到 1：目标球沉入袋中。 */
+    setBalls(position) {
+      cue.position.copy(toWorld(position.cue, r));
+      object.position.copy(toWorld(position.object, r * (1 - 2 * position.drop)));
+    },
+
     setView(next) { view = next; },
 
     /** 按完整 devicePixelRatio 渲染；宽度取偶数，2 像素的瞄准线才能精确居中。 */
