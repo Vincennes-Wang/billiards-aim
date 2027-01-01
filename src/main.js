@@ -4,10 +4,12 @@ import {
   randomLayout, layoutTolerance, hitThickness, coverageLabel,
 } from './geometry.js';
 import { planShot, pocketInView } from './motion.js';
-import { ANGLE_LESSON, LESSON, angleLayout, lessonLayout } from './lesson.js';
 import {
-  STAGES, TARGETS, TEST_STEP, afterPick, afterShot, clockText, courseLayout, drawAngle, loadStage, missAdvice,
-  saveStage, startAim, startStep,
+  ANGLE_LESSON, CONTACT_LESSON, FAR, LESSON, NEAR, angleLayout, contactLayout, farLayout, lessonLayout,
+} from './lesson.js';
+import {
+  CONTACTS, STAGES, TARGETS, TEST_STEP, afterPick, afterShot, courseLayout, drawAngle, judgeContact, loadStage,
+  missAdvice, saveStage, startAim, startStep,
 } from './course.js';
 import { createScene } from './scene.js';
 import { attachDrag, lockPage, reliableTaps } from './input.js';
@@ -19,7 +21,7 @@ const scene = createScene(canvas, CONFIG);
 const tolerance = aimTolerance(CONFIG);
 
 // phase：menu 菜单 / teach 课程讲解 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果
-//        pick 选角度 / report 练习小结 / summary 精度测试整组结果
+//        pick 标接触点 / report 练习小结 / summary 精度测试整组结果
 // mode：course 分角度训练 / practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
 const state = {
   phase: 'menu', mode: 'test', viewKey: 'low', speed: 'coarse',
@@ -30,7 +32,8 @@ const state = {
   hint: 0, // 本题用到的提示：0 没有，1 进球线，2 假想球
   // 分角度训练
   intro: null, // 关卡开头讲到第几步；null 表示不在讲解
-  overhead: false, // 正在用俯视镜头看角度
+  away: false, // 镜头不在白球后面（俯视或走位），这时不画瞄准线
+  mark: 0, // 标的接触点：离红球中心多少个半径，正 = 右边
   coachThen: null, // 顶部说明里的按钮点了以后做什么
   run: startStep(0, 0), // 关卡、步骤、辅助等，规则在 course.js
   outcome: null, side: LEFT, angle: 0, deck: [],
@@ -45,7 +48,7 @@ const isPortrait = () => window.innerHeight > window.innerWidth;
 function sightShown() {
   const { mode, phase, run, hint } = state;
   if (mode === 'test') return true;
-  if (state.overhead || phase === 'pick') return false;
+  if (state.away || phase === 'pick') return false;
   if (mode === 'course' && state.intro !== null) return false;
   if (phase !== 'aiming') return true;
   return mode === 'course' ? run.step < TEST_STEP || run.aid > 0 : hint > 0;
@@ -101,17 +104,25 @@ function setHint(level) {
   draw();
 }
 
+function clearCourseMarks() {
+  scene.showRuler(null);
+  scene.showClock(0);
+  scene.showLines(null);
+  scene.showContact(null);
+  scene.showGuess(null);
+  scene.showDouble(false);
+}
+
 /** 摆好球，从瞄准目标球中心开始，不提示答案在哪边附近。 */
 function placeBalls(layout, hint = 0) {
   state.animation += 1;
-  state.overhead = false;
+  state.away = false;
   setView(state.viewKey); // 看答案时可能临时换过视角
   state.layout = layout;
   state.aim = Math.atan2(layout.object.y - layout.cue.y, layout.object.x - layout.cue.x);
   scene.setLayout(layout);
   scene.showAnswer(null);
-  scene.showRuler(null);
-  scene.showClock(0);
+  clearCourseMarks();
   setHint(hint);
   setSpeed('coarse');
 }
@@ -138,7 +149,7 @@ function startStage(stage) {
 
 /** 换成俯视镜头，从假想球正上方看角度。level 见 scene.showClock。 */
 function lookDown(level) {
-  state.overhead = true;
+  state.away = true;
   state.aim = state.layout.aimAngle;
   scene.setView(CONFIG.topView);
   scene.showGhost(true);
@@ -161,6 +172,10 @@ function startIntro(index) {
   }
   const next = () => (index < steps.length - 1 ? startIntro(index + 1) : startDemo());
   coach(step.ask, step.action, () => {
+    if (step.lower) {
+      lowerCamera(() => coach(step.done, '下一步', next));
+      return;
+    }
     if (angles) lookDown(step.clock);
     else setHint(step.hint);
     coach(step.done, '下一步', next);
@@ -168,12 +183,48 @@ function startIntro(index) {
   setPhase('teach');
 }
 
+const ease = (k) => k * k * (3 - 2 * k);
+
+/** 镜头从 from 平滑移到 to。around：绕着红球走。 */
+function moveCamera(from, to, seconds, then, around = false) {
+  state.away = true;
+  animate(seconds, (t) => scene.setView({ from, to, around, k: ease(t / seconds) }), then);
+}
+
+/** 从俯视降到站立，再降到俯身。钟面留在桌上。 */
+function lowerCamera(then) {
+  const { stand, low } = CONFIG.views;
+  coach('看钟面怎么变。');
+  moveCamera(CONFIG.topView, stand, 1.8, () => moveCamera(stand, low, 1.5, then));
+}
+
+/** 走到红球后面看接触点，再走回来。then 在回来以后执行。keepDot：走回来后粉点是否留在球上。 */
+function walkBehind({ showDot, keepDot, text }, then) {
+  const from = CONFIG.views[state.viewKey];
+  setPhase('teach');
+  coach('走到红球后面，正对袋口。');
+  moveCamera(from, CONFIG.behindView, 1.5, () => {
+    if (showDot) scene.showContact(state.layout);
+    draw();
+    coach(text, '走回去', () => {
+      if (!keepDot) scene.showContact(null);
+      coach('走回白球后面。');
+      moveCamera(CONFIG.behindView, from, 1.5, () => {
+        state.away = false;
+        scene.setView(from);
+        draw();
+        then();
+      }, true);
+    });
+  }, true);
+}
+
 /** 摆一个新球：左右轮流，角度按关卡抽。 */
-function placeCourseBall(cueToGhost) {
+function placeCourseBall() {
   state.side = -state.side;
   const { angles } = STAGES[state.run.stage];
   Object.assign(state, drawAngle(state.deck, angles));
-  const layout = courseLayout(state.angle, state.side, CONFIG, Math.random, cueToGhost);
+  const layout = courseLayout(state.angle, state.side, CONFIG);
   placeBalls(layout);
   state.aim = startAim(layout, CONFIG);
 }
@@ -185,57 +236,102 @@ function startDemo() {
     state.run = startStep(state.run.stage, 1);
     courseBall();
   };
-  placeCourseBall(read ? CONFIG.topCueToGhost : undefined);
-  if (read) {
-    lookDown(0);
-    coach(ask, '看示范', () => {
-      lookDown(2);
-      coach(`钟面放在假想球上，黄线指 12 点。${angleAnswer()}`, '我来试试', start);
-    });
-  } else coach(ask, '看示范', () => playDemo(start));
+  if (read) contactDemo(ask, start);
+  else {
+    placeCourseBall();
+    coach(ask, '看示范', () => playDemo(STAGES[state.run.stage].done, '我来试试', start));
+  }
   setPhase('teach');
 }
 
-/** 示范：显示刻度，瞄准线慢慢转到瞄点，然后打进。 */
-function playDemo(then) {
+/** 示范：瞄准线慢慢转到瞄点，然后打进。action 和 then 是打完后的按钮。 */
+function playDemo(text, action, then) {
   const { layout, aim: from } = state;
-  coach(STAGES[state.run.stage].done);
-  scene.showRuler(layout, state.angle);
+  coach(text);
+  if (!STAGES[state.run.stage].read) scene.showRuler(layout, state.angle);
   const turn = Math.atan2(Math.sin(layout.aimAngle - from), Math.cos(layout.aimAngle - from));
   animate(1.6, (t) => {
     const k = Math.min(t / 1.2, 1); // 转到位后停 0.4 秒再出杆
-    state.aim = from + turn * k * k * (3 - 2 * k);
+    state.aim = from + turn * ease(k);
   }, () => {
     const shot = planShot(layout, state.aim, CONFIG);
     animate(shot.duration + CONFIG.motion.pause, (t) => scene.setBalls(shot.at(t)), () => {
       scene.setLayout(layout);
-      coach(STAGES[state.run.stage].done, '我来试试', then);
+      coach(text, action, then);
       draw();
     });
   });
 }
 
-const angleAnswer = () => `蓝线指 ${clockText(state.angle, state.side)}：${state.angle}°。`;
-
-/** 第 7 关第 2、3 步：选角度。先俯视，再换成站立视角。 */
-function askAngle() {
-  const top = state.run.step === 1;
-  placeCourseBall(top ? CONFIG.topCueToGhost : undefined);
-  if (top) lookDown(0);
-  else scene.setView(CONFIG.views.stand);
-  const count = `已答对 ${state.run.potted}/${CONFIG.course.picksNeeded}。`;
-  coach((top ? '这球多少度？想象钟面放在假想球上。' : '站着看，多少度？先想假想球，再想钟面。') + count);
-  setPhase('pick');
+/** 第 7 关示范：走过去看接触点 → 走回来 → 距离加倍 → 打进 → 远近对比。 */
+function contactDemo(ask, start) {
+  const text = CONTACT_LESSON;
+  placeBalls(contactLayout(CONFIG));
+  coach(ask, '走过去', () => walkBehind({ showDot: true, keepDot: true, text: text.behind }, () => {
+    coach(text.back, '看瞄点', () => {
+      scene.showDouble(true);
+      playDemo(text.double, '下一步', () => {
+        showDistance(NEAR);
+        coach(text.far, '拉远白球', () => {
+          coach('看桌上的夹角，再看粉点。');
+          animate(3, (t) => showDistance(NEAR + (FAR - NEAR) * ease(t / 3)), () => {
+            coach(text.farDone, '我来试试', start);
+          });
+        });
+      });
+    });
+  }));
 }
 
-function answerAngle(picked) {
+/** 远近对比：同样的角度，白球离假想球 distance 毫米，镜头跟着白球走。 */
+function showDistance(distance) {
+  const layout = farLayout(distance, CONFIG);
+  Object.assign(state, { layout, aim: layout.aimAngle, away: true });
+  scene.setLayout(layout);
+  scene.showDouble(false);
+  scene.showLines(layout);
+  scene.showContact(layout);
+  draw();
+}
+
+/** 第 7 关第 2、3 步：在红球上标出接触点。第 2 步可以先走过去看，第 3 步全靠想象。 */
+function askContact() {
+  placeCourseBall();
+  const { layout, run } = state;
+  state.aim = Math.atan2(layout.object.y - layout.cue.y, layout.object.x - layout.cue.x);
+  state.mark = 0;
+  const ready = (text, action, then) => {
+    scene.showGuess(layout, state.mark);
+    coach(`${text}已标对 ${run.potted}/${CONFIG.course.picksNeeded}。`, action, then);
+    setPhase('pick');
+  };
+  if (run.step === 2) ready('这次不走过去。想象从袋口穿过红球的线，左右拖动橙点，标出接触点。');
+  else {
+    const walk = () => {
+      scene.showGuess(null);
+      walkBehind({ showDot: true, text: '粉点就是接触点。记住它在球上的位置，走回去就看不到了。' }, again);
+    };
+    const again = () => ready('左右拖动橙点，标出接触点。', '再看一次', walk);
+    ready('接触点在哪？先走过去看，再回来标。', '走过去看', walk);
+  }
+}
+
+function moveMark(pixels) {
+  state.mark = Math.max(-0.98, Math.min(0.98, state.mark + pixels * CONFIG.course.markPerPx));
+  scene.showGuess(state.layout, state.mark);
+  draw();
+}
+
+function answerContact() {
   if (state.phase !== 'pick') return;
-  const correct = picked === state.angle;
+  const { layout, angle } = state;
+  const { correct, advice } = judgeContact(layout, state.mark, CONFIG);
   const { run, outcome } = afterPick(state.run, correct, CONFIG);
-  coach(`${correct ? '对。' : `不是 ${picked}°。`}${angleAnswer()}`,
+  scene.showContact(layout);
+  coach(`${advice}粉点是正确位置，${CONTACTS[angle]}：这球是 ${angle}°。`,
     outcome === 'step' ? '下一步' : '下一球', courseBall);
   state.run = run; // 标题先按这一步写好，再进入下一步
-  lookDown(2);
+  state.away = true;
   setPhase('teach');
 }
 
@@ -243,7 +339,7 @@ function answerAngle(picked) {
 function courseBall() {
   const { run } = state;
   if (STAGES[run.stage].read && run.step < TEST_STEP) {
-    askAngle();
+    askContact();
     return;
   }
   if (run.retry) {
@@ -251,18 +347,42 @@ function courseBall() {
     state.aim = startAim(state.layout, CONFIG);
   } else placeCourseBall();
 
-  if (run.aid > 0) scene.showRuler(state.layout, run.aid === 2 ? state.angle : null);
+  const { read } = STAGES[run.stage];
+  if (run.aid > 0) {
+    if (read) {
+      scene.showContact(state.layout);
+      scene.showDouble(run.aid === 2);
+    } else scene.showRuler(state.layout, run.aid === 2 ? state.angle : null);
+  }
   setHint(run.aid === 2 ? 2 : 0);
-  coach(courseText());
+  coachCourse();
   setPhase('aiming');
+}
+
+/** 瞄准时的说明。第 7 关过关测试可以先走到红球后面看，和真打球一样。 */
+function coachCourse() {
+  const { run } = state;
+  if (!STAGES[run.stage].read || run.aid > 0) {
+    coach(courseText());
+    return;
+  }
+  coach(courseText(), '走过去看', () => walkBehind({
+    text: '正对袋口，红球离你最近的一点就是接触点。记住它。',
+  }, () => {
+    coachCourse();
+    setPhase('aiming');
+  }));
 }
 
 function courseText() {
   const { run, angle } = state;
+  const { read } = STAGES[run.stage];
+  if (read && run.aid === 2) return '黄线对准第二段的末端：离中心两倍远。';
+  if (read && run.aid === 1) return '再打这一球。粉点是接触点，瞄点离中心两倍远。';
   if (run.aid === 2) return `${angle}°：黄线对准粉色刻度，也就是${TARGETS[angle]}。`;
   if (run.aid === 1) return `${angle}°：${run.retry ? '再打这一球，这次有刻度' : '粉色标记没有了，自己在刻度上找'}。`;
   const { testBalls, testNeeded } = CONFIG.course;
-  const what = STAGES[run.stage].read ? '自己认角度，用白球中心瞄' : `${angle}°，没有黄线，用白球中心瞄`;
+  const what = read ? '自己找接触点，瞄两倍远' : `${angle}°，没有黄线，用白球中心瞄`;
   return `${what}。${testBalls} 球进 ${testNeeded} 过关：第 ${run.potted + run.missed + 1} 球，已进 ${run.potted}。`;
 }
 
@@ -276,14 +396,15 @@ function finishCourseBall(potted) {
     state.reached = stage + 1;
     saveStage(state.reached);
   }
-  const rule = `${angle}°：瞄${TARGETS[angle]}。`;
+  const { read } = STAGES[stage];
+  const rule = read ? `这球 ${angle}°：接触点${CONTACTS[angle]}，瞄${TARGETS[angle]}。` : `${angle}°：瞄${TARGETS[angle]}。`;
   const last = stage === STAGES.length - 1;
   return {
     retry: [missAdvice(layout, aim), '再打这一球'],
     ball: [rule, '下一球'],
     step: [`${rule}下一步少一点帮助。`, '下一步'],
-    failed: [STAGES[stage].read ? '这组没过关。先再练练认角度。' : '这组没过关。先看着刻度再练两球。', '再练练'],
-    passed: [last ? `过关了。${rule}别的角度，用这几个瞄点来估。` : `第 ${stage + 1} 关过了。${rule}`,
+    failed: [read ? '这组没过关。先再练练找接触点。' : '这组没过关。先看着刻度再练两球。', '再练练'],
+    passed: [last ? '过关了。任何角度都一样：找接触点，瞄两倍远。' : `第 ${stage + 1} 关过了。${rule}`,
       last ? '自由练习' : '下一关'],
   }[outcome];
 }
@@ -299,7 +420,7 @@ function showMenu() {
   const { reached } = state;
   const next = Math.min(reached, STAGES.length - 1);
   $('continue').textContent = reached === 0 ? '从第 1 关开始'
-    : reached < STAGES.length ? `继续：第 ${next + 1} 关 ${STAGES[next].label}` : '七关已过，再练认角度';
+    : reached < STAGES.length ? `继续：第 ${next + 1} 关 ${STAGES[next].label}` : '七关已过，再练接触点';
   $('continue').onclick = () => startStage(next);
   for (const button of $('stages').children)
     button.classList.toggle('passed', Number(button.dataset.stage) < reached);
@@ -406,7 +527,10 @@ function showAnswer({ hit, potted, end }) {
   $('retry').hidden = state.mode === 'course'; // 训练里重打由主按钮负责
   $('next').textContent = '下一题';
   if (state.mode === 'course') {
-    scene.showRuler(layout, state.angle);
+    if (STAGES[state.run.stage].read) {
+      scene.showContact(layout);
+      scene.showDouble(true);
+    } else scene.showRuler(layout, state.angle);
     [$('result-detail').textContent, $('next').textContent] = finishCourseBall(potted);
   }
   setPhase('result');
@@ -421,8 +545,7 @@ function startTrial() {
   scene.setLayout(state.layout);
   scene.showHint(0);
   scene.showGhost(true);
-  scene.showRuler(null);
-  scene.showClock(0);
+  clearCourseMarks();
   scene.showAnswer(null);
   setSpeed('coarse');
   $('progress').textContent =
@@ -552,13 +675,7 @@ for (const [index, stage] of STAGES.entries()) {
 }
 $('retry').addEventListener('click', () => startQuestion(state.layout, true));
 $('coach-action').addEventListener('click', () => state.coachThen?.());
-for (const angle of CONFIG.course.angles) {
-  const button = document.createElement('button');
-  button.textContent = `${angle}°`;
-  button.dataset.angle = angle;
-  button.addEventListener('click', () => answerAngle(angle));
-  $('picks').append(button);
-}
+$('mark').addEventListener('click', answerContact);
 $('hint').addEventListener('click', () => {
   setHint(Math.min(state.hint + 1, 2));
   showScore();
@@ -572,7 +689,10 @@ $('again').addEventListener('click', showMenu);
 $('intro-count').textContent = CONFIG.trialsPerSet;
 $('intro-tolerance').textContent = tolerance.toFixed(2);
 
-attachDrag(canvas, (dx) => rotateAim(dx * CONFIG.dragDegPerPx[state.speed]));
+attachDrag(canvas, (dx) => {
+  if (state.phase === 'pick') moveMark(dx);
+  else rotateAim(dx * CONFIG.dragDegPerPx[state.speed]);
+});
 lockPage();
 reliableTaps();
 document.addEventListener('visibilitychange', checkInterruption);
@@ -582,8 +702,7 @@ new ResizeObserver(resize).observe(canvas);
 scene.setLayout(state.layout);
 scene.showHint(0);
 scene.showGhost(true);
-scene.showRuler(null);
-scene.showClock(0);
+clearCourseMarks();
 scene.showAnswer(null);
 setView(state.viewKey);
 resize();

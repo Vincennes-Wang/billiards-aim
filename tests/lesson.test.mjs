@@ -49,7 +49,7 @@ test('示范球局：瞄目标球中心打不进，瞄假想球中心能进', ()
 
 test('讲解：每步都有问题、按钮和答案', () => {
   assert.deepEqual(LESSON.map((s) => s.hint), [1, 2]);
-  assert.deepEqual(ANGLE_LESSON.map((s) => s.clock), [1, 2, 2]);
+  assert.deepEqual(ANGLE_LESSON.map((s) => s.clock), [1, 2, 2, 2]);
   const l = angleLayout(CONFIG); // 课文说蓝线指 1 点
   assert.equal(l.cutSide, RIGHT);
   near(l.cutAngle, 30 * DEG);

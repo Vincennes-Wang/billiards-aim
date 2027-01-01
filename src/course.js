@@ -42,8 +42,8 @@ export const STAGES = [
     done: '0° 中心，15° 正中间，30° 边缘，45° 外 1/5 个球，60° 外 3/8 个球。',
   },
   {
-    label: '认角度', angles: [0, 15, 30, 45, 60], read: true, // 不告诉角度，第 2、3 步是选角度
-    ask: '真打球时没人告诉你角度，要自己认。这球是多少度？',
+    label: '接触点', angles: [0, 15, 30, 45, 60], read: true, // 不告诉角度；第 2、3 步是标接触点
+    ask: '真打球时没人告诉你角度。不用猜度数，看红球就行。先走到红球后面。',
   },
 ];
 
@@ -105,7 +105,7 @@ export function afterShot(run, potted, config) {
   return { run: next, outcome: 'ball' };
 }
 
-/** 选完一次角度后怎么走。选对 picksNeeded 次往下走；选错不扣，换一球。 */
+/** 标完一次接触点后怎么走。标对 picksNeeded 次往下走；标错不扣，换一球。 */
 export function afterPick(run, correct, config) {
   const potted = run.potted + (correct ? 1 : 0);
   return potted >= config.course.picksNeeded
@@ -113,14 +113,34 @@ export function afterPick(run, correct, config) {
     : { run: { ...run, potted }, outcome: 'ball' };
 }
 
-/** 钟面中心放在假想球上、瞄准方向是 12 点时，袋口指向几点。1.5 表示 1 点半的位置。 */
-export const clockHour = (angleDeg, cutSide) => ((cutSide * angleDeg) / 30 + 12) % 12 || 12;
-
-export function clockText(angleDeg, cutSide) {
-  const hour = clockHour(angleDeg, cutSide);
-  const whole = Math.floor(hour) || 12;
-  return hour % 1 ? `${whole} 点半的位置` : `${whole} 点`;
+/**
+ * 接触点在红球上的位置：离红球中心多少个半径，正 = 右边。
+ * 从白球朝红球中心看过去的位置；正对瞄准方向看时正好是 sin(切角)。
+ */
+export function contactOffset({ cue, object, ghost }) {
+  const facing = Math.atan2(object.y - cue.y, object.x - cue.x);
+  const toGhost = Math.atan2(ghost.y - object.y, ghost.x - object.x);
+  return -Math.sin(toGhost - facing);
 }
+
+/** 检查标的接触点。advice 说明往哪里改。 */
+export function judgeContact(layout, mark, config) {
+  const truth = contactOffset(layout);
+  if (Math.abs(mark - truth) <= config.course.contactTolerance) return { correct: true, advice: '对。' };
+  const side = Math.sign(truth);
+  let advice = mark > truth ? '太靠右了。' : '太靠左了。'; // 直球只分左右
+  if (Math.abs(truth) > 0.05) {
+    advice = mark * side < -0.05 ? '标错边了：接触点在背对袋口的那一边。'
+      : mark * side < truth * side ? '离中心太近，再往外。' : '离中心太远，再往里。';
+  }
+  return { correct: false, advice };
+}
+
+/** 接触点离中心多远的说法，和 TARGETS 对应：瞄点是它的两倍。 */
+export const CONTACTS = {
+  0: '正中间', 15: '离中心约 1/4 个半径', 30: '离中心约半个半径',
+  45: '离中心约 2/3 个半径', 60: '快到边缘',
+};
 
 /** 没进时下一次怎么改。 */
 export function missAdvice(layout, aim) {

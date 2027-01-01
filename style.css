@@ -88,7 +88,7 @@ textarea {
 #continue { width: 100%; margin-top: 12px; }
 #stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
 #stages button { padding: 0 2px; font-size: 15px; }
-#picks { position: absolute; right: var(--r); bottom: var(--b); display: grid; grid-template-columns: 76px 76px; gap: 8px; }
+#mark { position: absolute; right: var(--r); bottom: var(--b); }
 #stages .passed::after { content: ' ✓'; color: #7be0a3; }
 /* 俯视放大图：画面由 WebGL 画在这个框的位置，这里只有边框和图例。 */
 #inset {
@@ -103,10 +103,10 @@ textarea {
 
 [data-mode="test"] #view, [data-mode="test"] #retry,
 [data-mode="course"] #hint, [data-mode="course"] #progress,
-body:not([data-mode="course"]) #coach, body:not([data-phase="teach"]) #coach-action { display: none; }
-#menu, #summary, #report, #result, #controls, #progress, #top, #inset, #picks { visibility: hidden; }
+body:not([data-mode="course"]) #coach, [data-phase="rolling"] #coach-action { display: none; }
+#menu, #summary, #report, #result, #controls, #progress, #top, #inset, #mark { visibility: hidden; }
 [data-mode="practice"][data-phase="aiming"] #top,
-[data-mode="course"][data-phase="pick"] #top, [data-phase="pick"] #picks, [data-mode="course"][data-phase="teach"] #top, [data-mode="course"][data-phase="aiming"] #top, [data-mode="course"][data-phase="rolling"] #top,
+[data-mode="course"][data-phase="pick"] #top, [data-phase="pick"] #mark, [data-mode="course"][data-phase="teach"] #top, [data-mode="course"][data-phase="aiming"] #top, [data-mode="course"][data-phase="rolling"] #top,
 [data-mode="practice"][data-phase="result"] #inset, [data-mode="course"][data-phase="result"] #inset { visibility: visible; }
 [data-mode="practice"][data-phase="result"] #progress { display: none; }
 [data-phase="menu"] #menu, [data-phase="summary"] #summary, [data-phase="report"] #report, [data-phase="result"] #result,

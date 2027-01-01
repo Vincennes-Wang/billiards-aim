@@ -6,7 +6,7 @@ import {
 } from '../src/geometry.js';
 import { pocketInView } from '../src/motion.js';
 import {
-  STAGES, TARGETS, afterPick, afterShot, aimOffset, clockHour, clockText, courseLayout, drawAngle, loadStage, missAdvice, saveStage,
+  STAGES, TARGETS, afterPick, afterShot, aimOffset, CONTACTS, contactOffset, courseLayout, drawAngle, judgeContact, loadStage, missAdvice, saveStage,
   startAim, startStep,
 } from '../src/course.js';
 
@@ -66,7 +66,7 @@ test('开局不能直接打进，否则不用瞄', () => {
     if (a === 0) assert.ok(!pots(l, startAim(l, CONFIG, () => k)));
 });
 
-test('七关：角度顺序固定，混合和认角度包含全部角度', () => {
+test('七关：角度顺序固定，混合和接触点包含全部角度', () => {
   assert.deepEqual(STAGES.map((s) => s.angles), [[0], [30], [15], [45], [60], ANGLES, ANGLES]);
   assert.deepEqual(STAGES.map((s) => Boolean(s.read)), [false, false, false, false, false, false, true]);
   for (const s of STAGES) assert.ok(s.label && s.ask && (s.done || s.read));
@@ -151,7 +151,7 @@ test('进度：只存关卡号；内容坏了或不能存时从第 1 关开始',
   saveStage(2, broken);
 });
 
-test('认角度：选对 3 次往下走，选错不扣', () => {
+test('标接触点：标对 3 次往下走，标错不扣', () => {
   let r = { run: startStep(6, 1) };
   for (const correct of [true, false, true]) {
     r = afterPick(r.run, correct, CONFIG);
@@ -159,19 +159,6 @@ test('认角度：选对 3 次往下走，选错不扣', () => {
   }
   r = afterPick(r.run, true, CONFIG);
   assert.deepEqual([r.outcome, r.run.step, r.run.potted], ['step', 2, 0]);
-});
-
-test('钟面：文字与球局里袋口的真实方向一致', () => {
-  for (const a of ANGLES) for (const l of extremes(a)) {
-    const toPocket = Math.atan2(l.pocket.y - l.ghost.y, l.pocket.x - l.ghost.x);
-    const clockwise = l.aimAngle - toPocket; // 瞄准方向为 12 点，顺时针为正
-    const hand = clockHour(a, l.cutSide) * 30 * DEG;
-    near(Math.cos(hand - clockwise), 1, 1e-12);
-  }
-  assert.deepEqual(ANGLES.map((a) => clockText(a, RIGHT)),
-    ['12 点', '12 点半的位置', '1 点', '1 点半的位置', '2 点']);
-  assert.deepEqual(ANGLES.map((a) => clockText(a, LEFT)),
-    ['12 点', '11 点半的位置', '11 点', '10 点半的位置', '10 点']);
 });
 
 test('课文说“用白球到红球的连线来量，角度会看小”，必须属实', () => {
@@ -183,10 +170,33 @@ test('课文说“用白球到红球的连线来量，角度会看小”，必�
   }
 });
 
-test('俯视认角度的球局也在台面内', () => {
-  for (const a of ANGLES) for (const side of sides) for (const k of [0, 0.499, 0.5, 0.999]) {
-    const l = courseLayout(a, side, CONFIG, () => k, CONFIG.topCueToGhost);
-    for (const b of [l.cue, l.object, l.ghost]) assert.ok(isOnTable(b, CONFIG));
-    assert.ok(dist(l.cue, l.ghost) <= CONFIG.topCueToGhost[1] + 1e-6);
+test('接触点：标记位置与真实碰撞点一致，判断和说明正确', () => {
+  for (const a of ANGLES) for (const l of extremes(a)) {
+    const { contact } = strike(l.cue, l.object, l.aimAngle, D);
+    // 真实接触点到“白球–红球中心”连线的距离
+    const f = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
+    const p = { x: (contact.x + l.object.x) / 2 - l.cue.x, y: (contact.y + l.object.y) / 2 - l.cue.y };
+    const truth = contactOffset(l);
+    near(truth, (p.x * Math.sin(f) - p.y * Math.cos(f)) / R);
+    assert.equal(judgeContact(l, truth, CONFIG).correct, true);
+    if (a === 0) {
+      assert.match(judgeContact(l, 0.3, CONFIG).advice, /太靠右/);
+      assert.match(judgeContact(l, -0.3, CONFIG).advice, /太靠左/);
+      continue;
+    }
+    assert.equal(Math.sign(truth), -l.cutSide, '接触点在背对袋口的一边');
+    const s = Math.sign(truth);
+    assert.match(judgeContact(l, -truth, CONFIG).advice, /标错边/);
+    assert.match(judgeContact(l, truth - s * 0.13, CONFIG).advice, /太近.*往外/);
+    assert.match(judgeContact(l, truth + s * 0.13, CONFIG).advice, /太远.*往里/);
+  }
+});
+
+test('距离加倍：正对瞄准方向时，瞄点正好是接触点的两倍远', () => {
+  const said = { 0: 0, 15: 1 / 4, 30: 1 / 2, 45: 2 / 3, 60: 0.9 };
+  for (const a of ANGLES) {
+    near(aimOffset(a, CONFIG), 2 * R * Math.sin(a * DEG));
+    assert.ok(CONTACTS[a]);
+    assert.ok(Math.abs(said[a] - Math.sin(a * DEG)) < 0.05, `${a}° 的说法不准`);
   }
 });

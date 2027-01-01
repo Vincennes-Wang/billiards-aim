@@ -21,6 +21,8 @@ export const CONFIG = {
   course: {
     angles: [0, 15, 30, 45, 60],
     objectToPocket: [120, 160], cueToGhost: [300, 450], startErrorDeg: { min: 2, max: 4 },
+    contactTolerance: 0.12, // 标接触点允许的误差（红球半径的比例）
+    markPerPx: 0.012, // 拖动 1 像素，标记移动多少个半径
     practicePots: 2, picksNeeded: 3, testBalls: 5, testNeeded: 4,
   },
 
@@ -45,7 +47,8 @@ export const CONFIG = {
 
   // 俯视讲解：从假想球正上方看，瞄准方向朝上。span 是画面高度对应的毫米数，ahead 是画面中心在假想球前方多远。
   topView: { top: true, height: 1500, span: 500, ahead: 65 },
-  topCueToGhost: [130, 150], // 俯视认角度时白球放近一点，画面里放得下
+  // 走到红球后面，正对袋口。behind 是离红球的水平距离。
+  behindView: { behind: 600, hfovDeg: 24, height: 230 },
 
   // 手指向右拖，瞄准方向向右转。
   dragDegPerPx: { coarse: 0.1, fine: 0.005 },

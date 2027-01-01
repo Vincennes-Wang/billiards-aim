@@ -9,7 +9,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '../src/config.js';
 import { DEG, LEFT, RIGHT, dist, randomLayout } from '../src/geometry.js';
-import { STAGES, courseLayout, drawAngle, startAim } from '../src/course.js';
+import { STAGES, contactOffset, courseLayout, drawAngle, startAim } from '../src/course.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHOTS = join(ROOT, 'screenshots');
@@ -38,6 +38,8 @@ process.setMaxListeners(20); // 每个 Chrome 一个退出监听
 
 /** 每部分用独立的 Chrome，互不影响，可以同时运行。 */
 async function inChrome(part) {
+const startedAt = Date.now();
+const scale = part.sharp ? 3 : 1; // 精度测试用手机的 3 倍像素，其余用 1 倍，渲染快得多
 const profile = await mkdtemp(join(tmpdir(), 'billiards-chrome-'));
 const chrome = spawn(CHROME, [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
@@ -90,7 +92,7 @@ try {
   };
   const viewport = async (width, height) => {
     await send('Emulation.setDeviceMetricsOverride', {
-      width, height, deviceScaleFactor: 3, mobile: true, screenWidth: width, screenHeight: height,
+      width, height, deviceScaleFactor: scale, mobile: true, screenWidth: width, screenHeight: height,
     });
     await sleep(300);
   };
@@ -118,18 +120,18 @@ try {
     const { data } = await send('Page.captureScreenshot', { format: 'png' });
     await writeFile(join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
   };
-  /** 画面正中有没有黄色瞄准线：截图后读像素。 */
-  const sight = async () => {
+  /** 截图后读像素：区域里有没有满足条件（r、g、b 的表达式）的像素。 */
+  const pixels = async (clip, test) => {
     await sleep(100);
-    const { data } = await send('Page.captureScreenshot', {
-      format: 'png', clip: { x: 418, y: 95, width: 8, height: 2, scale: 1 },
-    });
+    const { data } = await send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } });
     return run(`(async () => { const i = new Image(); i.src = 'data:image/png;base64,${data}'; await i.decode();
       const c = Object.assign(document.createElement('canvas'), { width: i.width, height: i.height }).getContext('2d');
       c.drawImage(i, 0, 0); const d = c.getImageData(0, 0, i.width, i.height).data;
-      for (let k = 0; k < d.length; k += 4) if (d[k] > 200 && d[k + 1] > 180 && d[k + 2] < 90) return true;
+      for (let k = 0; k < d.length; k += 4) { const r = d[k], g = d[k + 1], b = d[k + 2]; if (${test}) return true; }
       return false; })()`);
   };
+  /** 画面正中有没有黄色瞄准线。 */
+  const sight = () => pixels({ x: 418, y: 95, width: 8, height: 2 }, 'r > 200 && g > 180 && b < 90');
   const text = (selector) => run(`document.querySelector('${selector}').textContent`);
   const phase = () => run('document.body.dataset.phase');
   const deviation = async () => {
@@ -139,14 +141,15 @@ try {
   const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg}：实际 ${a}，期望 ${b}`);
 
   for (const d of ['Page', 'Runtime', 'Log', 'Network']) await send(`${d}.enable`);
+  if (part.still) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await viewport(844, 390);
   await send('Page.navigate', { url });
   for (let i = 0; i < 100 && !(await run(`document.body?.dataset.phase === 'menu'`)); i++) await sleep(100);
   assert.equal(await phase(), 'menu', `页面没有启动：${problems.join('\n')}`);
-  assert.deepEqual(await run(`[stage.width, stage.height]`), [2532, 1170], '画布应为完整物理像素');
+  assert.deepEqual(await run(`[stage.width, stage.height]`), [844 * scale, 390 * scale], '画布应为完整物理像素');
 
-  await part({ run, viewport, touch, tap, drag, shot, sight, text, phase, deviation, near });
+  await part({ run, viewport, touch, tap, drag, shot, sight, pixels, text, phase, deviation, near });
 
   const origin = new URL(url).origin;
   // 脚本和样式都要带指纹，否则更新后可能用到缓存里的旧文件。
@@ -155,7 +158,7 @@ try {
   const external = requests.filter((u) => /^(https?|wss?):/.test(u) && new URL(u).origin !== origin);
   assert.deepEqual(external, [], '不应请求外部域名');
   assert.deepEqual(problems, [], '控制台不应有报错或警告');
-  return requests.length;
+  return { requests: requests.length, seconds: (Date.now() - startedAt) / 1000, name: part.name || part.label };
 } finally {
   ws?.close();
   chrome.removeAllListeners('exit');
@@ -369,11 +372,9 @@ const courseFirst = async (page) => {
 };
 
 /** 第 2 关：没进时加辅助、错两球退回一步、示范中途退出。 */
-const courseMiss = async (page) => {
-  const { run, viewport, tap, shot, sight, text, phase } = page;
-  const ball = (side) => courseBall(page, 30, side);
+const angleIntro = async (page) => {
+  const { run, tap, shot, sight, text, phase } = page;
   await run('Math.random = () => 0.6; 0');
-  const skipIntro = async () => { for (let i = 0; i < 6; i++) await tap('#coach-action'); };
   await tap('[data-stage="1"]');
   assert.equal(await text('#coach-title'), '看角度');
   await shot('angle-1-ask');
@@ -388,6 +389,12 @@ const courseMiss = async (page) => {
   await shot('angle-4-other');
   await tap('#coach-action');
   await tap('#coach-action');
+  await tap('#coach-action');
+  await sleep(1750);
+  await shot('angle-5-stand');
+  await waitText(page, '#coach-action', '下一步');
+  await shot('angle-6-low');
+  await tap('#coach-action');
   assert.equal(await text('#coach-title'), '第 2 关 1/4');
   await shot('course-2-ask');
   await tap('#coach-action');
@@ -395,9 +402,17 @@ const courseMiss = async (page) => {
   await tap('#exit'); // 示范中途退出，旧动画不能再改页面
   await sleep(2500);
   assert.equal(await phase(), 'menu');
+};
 
-  await tap('[data-stage="1"]'); // 第二次进来，示范是左切
-  await skipIntro();
+/** 第 2 关：没进加辅助，过关测试错两球退回。 */
+const courseMiss = async (page) => {
+  const { run, tap, shot, sight, text } = page;
+  const ball = (side) => courseBall(page, 30, side);
+  await run('Math.random = () => 0.6; 0');
+  await tap('[data-stage="1"]');
+  for (let i = 0; i < 7; i++) await tap('#coach-action');
+  await waitText(page, '#coach-action', '下一步'); // 镜头放低后才能继续
+  await tap('#coach-action');
   await tap('#coach-action');
   await sleep(1350);
   await shot('course-2-demo');
@@ -406,11 +421,11 @@ const courseMiss = async (page) => {
   await tap('#coach-action');
   await shot('course-2-aid2');
   assert.equal(await sight(), true, '练习步骤有黄线');
-  await ball(RIGHT)(0); await tap('#next');
   await ball(LEFT)(0); await tap('#next');
+  await ball(RIGHT)(0); await tap('#next');
 
   await shot('course-2-aid1');
-  await ball(RIGHT)(12);
+  await ball(LEFT)(12);
   assert.equal(await text('#result-deviation'), '没进');
   assert.match(await text('#result-detail'), /太近，再往外/);
   assert.equal(await text('#next'), '再打这一球');
@@ -418,52 +433,50 @@ const courseMiss = async (page) => {
   await shot('course-2-miss');
   await tap('#next');
   assert.match(await text('#coach-text'), /粉色刻度/, '没进应加一级辅助');
-  await ball(RIGHT)(0);
+  await ball(LEFT)(0);
   assert.equal(await text('#next'), '下一球', '加了辅助的进球不算');
   await tap('#next');
-  await ball(LEFT)(0); await tap('#next');
   await ball(RIGHT)(0); await tap('#next');
+  await ball(LEFT)(0); await tap('#next');
 
   assert.match(await text('#coach-text'), /第 1 球，已进 0/);
   await shot('course-2-test');
   assert.equal(await sight(), false, '过关测试瞄准时不应有黄线');
-  await ball(LEFT)(-12);
+  await ball(RIGHT)(-12);
   assert.equal(await sight(), true, '出杆后应显示黄线');
   assert.match(await text('#result-detail'), /太远，再往里/);
   await tap('#next');
   assert.match(await text('#coach-text'), /再打这一球.*刻度/);
   assert.equal(await sight(), true, '重打时黄线应回来');
-  await ball(LEFT)(0); await tap('#next');
+  await ball(RIGHT)(0); await tap('#next');
   assert.match(await text('#coach-text'), /第 2 球，已进 0/);
-  await ball(RIGHT)(12); await tap('#next');
-  await ball(RIGHT)(0);
+  await ball(LEFT)(12); await tap('#next');
+  await ball(LEFT)(0);
   assert.equal(await text('#next'), '再练练');
   await tap('#next');
   assert.equal(await text('#coach-title'), '第 2 关 3/4', '错两球应退回看刻度那一步');
   assert.equal(await stored(page), '{}');
+};
 
-  // 小屏：文字不能超出屏幕或压到按钮。
+/** 小屏：文字不能超出屏幕或压到按钮。 */
+const smallScreen = async (page) => {
+  const { run, viewport, tap, shot } = page;
   await viewport(568, 320);
   const fits = async (name) => {
     assert.ok(await run(`coach.getBoundingClientRect().height <= 70 && exit.getBoundingClientRect().right <= innerWidth`), name);
     await shot(name);
   };
-  await fits('course-small-aid1');
-  await tap('#exit');
   await shot('course-small-menu');
   await tap('[data-stage="5"]');
   await tap('#coach-action');
   await fits('course-small-mixed');
   await tap('#exit');
   await tap('[data-stage="1"]');
-  for (let i = 0; i < 4; i++) await tap('#coach-action'); // 停在最长的一句
-  await fits('angle-small-intro');
+  for (let i = 0; i < 6; i++) { // 每一句都要放得下
+    await fits(`angle-small-${i}`);
+    await tap('#coach-action');
+  }
   await tap('#exit');
-  await tap('[data-stage="6"]');
-  await tap('#coach-action');
-  await tap('#coach-action');
-  await fits('read-small-pick');
-  assert.ok(await run(`picks.getBoundingClientRect().top >= coach.getBoundingClientRect().bottom`), '选项压到说明');
 };
 
 /** 混合关：五种角度各打进一次后过关；跳关通过不改进度。 */
@@ -501,18 +514,71 @@ const courseMixed = async (page) => {
   assert.equal(await text('#coach-title'), '第 7 关 1/4');
 };
 
-/** 第 7 关：俯视选角度（含一次选错）、站着选、自己认自己瞄。 */
-const courseRead = async (page) => {
-  const { run, tap, shot, sight, text, phase } = page;
-  await run('Math.random = () => 0.6; localStorage.setItem("billiards-aim.stage", "6"); location.reload(); 0');
-  await sleep(300);
-  for (let i = 0; i < 100 && !(await run(`document.body?.dataset.phase === 'menu'`)); i++) await sleep(100);
+/** 画面某个区域里有没有接近指定颜色的像素。区域是 CSS 像素。 */
+const hasColor = (page, [x, y, width, height], [R, G, B]) => page.pixels({ x, y, width, height },
+  `Math.abs(r - ${R}) < 12 && Math.abs(g - ${G}) < 12 && Math.abs(b - ${B}) < 12`);
+
+/** 第 7 关示范：走位、距离加倍、远近对比，中途退出。 */
+const contactDemo = async (page) => {
+  const { run, viewport, tap, shot, sight, text, phase } = page;
+  const next = (label) => waitText(page, '#coach-action', label);
+  await run('localStorage.setItem("billiards-aim.stage", "6"); document.body.dataset.old = 1; location.reload(); 0');
+  for (let i = 0; i < 100 && !(await run(`document.body?.dataset.phase === 'menu' && !document.body.dataset.old`)); i++) await sleep(100);
   await run('Math.random = () => 0.6; 0');
-  assert.equal(await text('#continue'), '继续：第 7 关 认角度', '旧进度应接着打第 7 关');
+  assert.equal(await text('#continue'), '继续：第 7 关 接触点', '旧进度应接着打第 7 关');
   await tap('#continue');
-  await shot('read-0-ask');
   await tap('#coach-action');
-  await shot('read-1-demo');
+  await sleep(700);
+  await shot('contact-1-walking');
+  assert.equal(await sight(), false, '走位时不画瞄准线');
+  await next('走回去');
+  await shot('contact-2-behind');
+  await tap('#coach-action');
+  await next('看瞄点');
+  await shot('contact-3-back');
+  await tap('#coach-action');
+  await next('下一步');
+  await shot('contact-4-double');
+  // 第 1 段是粉色横条，在红球中心（约 x=472）和黄线（x=422）之间、球顶上方
+  assert.ok(await hasColor(page, [448, 95, 24, 18], [255, 95, 196]), '没有画出第 1 段');
+  assert.ok(await hasColor(page, [424, 95, 20, 18], [255, 255, 255]), '没有画出第 2 段');
+  await tap('#coach-action');
+  await shot('contact-5-near');
+  assert.ok(await hasColor(page, [418, 220, 8, 60], [255, 230, 0]), '白球靠近时也应看得到黄线');
+  await tap('#coach-action');
+  await next('我来试试');
+  await shot('contact-6-far');
+  await tap('#coach-action');
+  assert.equal(await phase(), 'pick');
+  await tap('#exit');
+
+  // 小屏：走位中途退出，再进来；文字和按钮不重叠。
+  await viewport(568, 320);
+  await tap('[data-stage="6"]');
+  await tap('#coach-action');
+  await sleep(300);
+  await tap('#exit');
+  await sleep(1500);
+  assert.equal(await phase(), 'menu');
+  await tap('[data-stage="6"]');
+  await tap('#coach-action');
+  await next('走回去');
+  assert.ok(await run(`coach.getBoundingClientRect().height <= 70 && exit.getBoundingClientRect().right <= innerWidth`));
+  await shot('contact-small');
+};
+
+/** 第 7 关练习：标接触点（含一次标错）、自己找接触点过关。 */
+const contactMarks = async (page) => {
+  const { run, tap, drag, shot, sight, text, phase } = page;
+  const next = (label) => waitText(page, '#coach-action', label);
+  await run('localStorage.setItem("billiards-aim.stage", "6"); document.body.dataset.old = 1; location.reload(); 0');
+  for (let i = 0; i < 100 && !(await run(`document.body?.dataset.phase === 'menu' && !document.body.dataset.old`)); i++) await sleep(100);
+  await run('Math.random = () => 0.6; 0');
+  await tap('#continue');
+  for (const label of ['走回去', '看瞄点', '下一步', '拉远白球', '我来试试']) {
+    await tap('#coach-action');
+    await next(label);
+  }
   await tap('#coach-action');
 
   // 随机数固定：按同样的发牌规则算出每球的角度。
@@ -523,22 +589,38 @@ const courseRead = async (page) => {
     deck = d.deck;
     return d.angle;
   };
-  deal(); // 示范
-  for (const name of ['top', 'stand']) {
+  const markAt = async (offset) => {
+    await drag(offset / CONFIG.course.markPerPx);
+    await tap('#mark');
+  };
+  for (const step of [2, 3]) {
     for (let right = 0; right < 3;) {
+      assert.equal(await text('#coach-title'), `第 7 关 ${step}/4`);
       assert.equal(await phase(), 'pick');
-      assert.match(await text('#coach-text'), new RegExp(`已答对 ${right}/3`));
+      assert.match(await text('#coach-text'), new RegExp(`已标对 ${right}/3`));
       const angle = deal();
-      await shot(`read-2-${name}-${right}`);
+      const truth = contactOffset(courseLayout(angle, side, CONFIG, () => 0.6));
       if (right === 0) assert.equal(await sight(), false);
-      if (name === 'top' && right === 1 && !missed) {
+      if (step === 2 && right === 0) { // 走过去再回来，标记从中间开始
+        await tap('#coach-action');
+        await next('走回去');
+        await tap('#coach-action');
+        await next('再看一次');
+        assert.equal(await phase(), 'pick');
+        await shot('contact-7-mark');
+      }
+      assert.equal(await run('getComputedStyle(document.getElementById("coach-action")).display !== "none"'), step === 2, '第 3 步不能走过去看');
+      if (step === 2 && right === 1 && !missed) {
         missed = true;
-        await tap(`[data-angle="${angle === 30 ? 45 : 30}"]`);
-        assert.match(await text('#coach-text'), new RegExp(`^不是 .*${angle}°。$`));
-        await shot('read-3-wrong');
+        await markAt(truth + 0.3 * (Math.sign(truth) || 1));
+        assert.doesNotMatch(await text('#coach-text'), /^对/);
+        await shot('contact-8-wrong');
+        // 这球 30° 且接触点在右边：粉点在红球右半边中间，橙点更靠外
+        assert.ok(await hasColor(page, [438, 160, 12, 14], [255, 95, 196]), '答完没有画出正确位置的粉点');
+        assert.ok(await hasColor(page, [454, 160, 12, 14], [255, 176, 0]), '橙点没有画在标的位置');
       } else {
-        await tap(`[data-angle="${angle}"]`);
-        assert.match(await text('#coach-text'), new RegExp(`^对。.*：${angle}°。$`));
+        await markAt(truth);
+        assert.match(await text('#coach-text'), new RegExp(`^对。.*这球是 ${angle}°。$`));
         right += 1;
       }
       assert.equal(await text('#coach-action'), right === 3 ? '下一步' : '下一球');
@@ -546,14 +628,26 @@ const courseRead = async (page) => {
     }
   }
   assert.equal(await text('#coach-title'), '第 7 关 4/4');
+  await shot('contact-9-test');
   for (let i = 0; i < 4; i++) {
     const angle = deal();
     assert.doesNotMatch(await text('#coach-text'), /\d°/, '不应告诉角度');
-    if (i === 0) { await shot('read-4-test'); assert.equal(await sight(), false); }
+    assert.equal(await sight(), false);
+    if (i === 0) { // 过关时也可以走过去看，回来后瞄准方向不变
+      await tap('#coach-action');
+      await next('走回去');
+      await tap('#coach-action');
+      await next('走过去看');
+      assert.equal(await phase(), 'aiming');
+    }
     await courseBall(page, angle, side)(i === 0 ? 12 : 0);
-    if (i === 0) { // 没进：重打时告诉角度
+    if (i === 0) {
       await tap('#next');
-      assert.match(await text('#coach-text'), new RegExp(`^${angle}°：再打这一球`));
+      assert.match(await text('#coach-text'), /^再打这一球。粉点是接触点/);
+      await shot('contact-10-retry');
+      await courseBall(page, angle, side)(12);
+      await tap('#next');
+      await shot('contact-11-aid2');
       await courseBall(page, angle, side)(0);
     }
     assert.equal(await text('#result-deviation'), '进了');
@@ -562,13 +656,14 @@ const courseRead = async (page) => {
   const last = deal();
   await courseBall(page, last, side)(0);
   assert.equal(await text('#next'), '自由练习');
-  await shot('read-5-passed');
+  await shot('contact-12-passed');
   assert.equal(await stored(page), '{"billiards-aim.stage":"7"}');
   await tap('#next');
   assert.equal(await text('#progress'), '入门 · 第 1 题 · 已进 0');
+  assert.equal(await run(`getComputedStyle(document.getElementById('coach')).display`), 'none');
   await tap('#exit');
-  assert.equal(await text('#continue'), '七关已过，再练认角度');
-  await shot('read-6-menu');
+  assert.equal(await text('#continue'), '七关已过，再练接触点');
+
 };
 
 /** 自由练习的提示：第一次进球线，第二次假想球；用过提示的进球不计数。 */
@@ -701,12 +796,21 @@ const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
 };
 
 try {
-  const counts = await Promise.all([
-    precision('stand'), precision('low'), practice, courseFirst, courseMiss, courseMixed, courseRead, hints, report, pageLock, sloppyTaps,
-    level('medium'), level('hard'),
-  ].map(inChrome));
+  const sharp = (part) => Object.assign(part, { sharp: true, label: '精度测试' });
+  const still = (part) => Object.assign((page) => part(page), { still: true, label: part.name || '其他' }); // 不播动画，更快
+  // 耗时长的排前面；同时最多 6 个 Chrome，再多会争抢 CPU，反而更慢。
+  const queue = [
+    courseMiss, angleIntro, courseFirst, practice, contactDemo, sloppyTaps, pageLock,
+    sharp(precision('stand')), sharp(precision('low')), still(smallScreen), still(courseMixed), still(contactMarks),
+    still(hints), still(report), still(level('medium')), still(level('hard')),
+  ].filter((part) => !process.env.ONLY || (part.label ?? part.name) === process.env.ONLY);
+  const parts = [];
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) parts.push(await inChrome(queue.shift()));
+  }));
   console.log(`浏览器检查通过：${url}`);
-  console.log(`请求 ${counts.reduce((a, b) => a + b)} 个，外部域名 0 个，控制台报错和警告 0 个。截图在 screenshots/`);
+  console.log(`请求 ${parts.reduce((a, b) => a + b.requests, 0)} 个，外部域名 0 个，控制台报错和警告 0 个。截图在 screenshots/`);
+  console.log(`各部分秒数：${parts.sort((a, b) => b.seconds - a.seconds).map((p) => `${p.name} ${p.seconds.toFixed(0)}`).join('，')}`);
 } finally {
   server.close();
 }

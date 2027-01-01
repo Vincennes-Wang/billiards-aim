@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three/three.module.js';
-import { potLine, verticalFov } from './geometry.js';
+import { dist, potLine } from './geometry.js';
+import { cameraPose } from './camera.js';
 import { aimOffset } from './course.js';
 
 // 几何模块的 (x, y) 对应 Three.js 的 (x, 高度, -y)，左右方向保持不变。
@@ -101,10 +102,12 @@ export function createScene(canvas, config) {
   const yourMark = centerMark(COLORS.yours, COLORS.yours, 12);
 
   // 台面上的路线：3 毫米宽的细条。
-  const path = (color, height) => {
+  const path = (color, height, onTop = false) => { // onTop：画在球前面，不被挡住
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1, 0.2, 3), new THREE.MeshBasicMaterial({ color }),
+      new THREE.BoxGeometry(1, 0.2, 3),
+      new THREE.MeshBasicMaterial({ color, depthTest: !onTop, transparent: onTop }),
     );
+    if (onTop) mesh.renderOrder = 5;
     scene.add(mesh);
     return (from, to) => {
       mesh.visible = Boolean(from);
@@ -120,6 +123,7 @@ export function createScene(canvas, config) {
   const yourPath = path(COLORS.yours, 1.2);
   const angleAim = path(COLORS.sight, 1.6); // 看角度用的两条线
   const anglePot = path(0x9fe8ff, 2);
+  const farLines = [path(COLORS.sight, 1.6, true), path(0x9fe8ff, 2, true)]; // 远近对比用，白球靠近时也看得到
 
   /** 文字小牌，宽是高的两倍。 */
   const textLabel = (text, height) => {
@@ -182,6 +186,54 @@ export function createScene(canvas, config) {
   });
   scene.add(ruler);
 
+  // 红球上的接触点：粉色是正确位置，橙色是玩家标的位置。
+  const dot = (color) => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(3.2, 24, 16), new THREE.MeshBasicMaterial({ color }));
+    scene.add(mesh);
+    return mesh;
+  };
+  const contactDot = dot(0xff5fc4), guessDot = dot(COLORS.yours);
+
+  // 距离加倍：红球中心到接触点是第 1 段，再加同样长的第 2 段，末端是瞄点。随瞄准方向实时更新。
+  const double = new THREE.Group();
+  const DOUBLE_Y = r + 7;
+  const bar = (color) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 2.4), tickMaterial(color));
+    mesh.position.y = DOUBLE_Y;
+    mesh.renderOrder = 6;
+    double.add(mesh);
+    return mesh;
+  };
+  const bars = [bar(0xff5fc4), bar(0xffffff)];
+  const barLabels = [textLabel(1, 8), textLabel(2, 8)];
+  const posts = [0xffffff, 0xff5fc4, 0xffffff].map((color) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, DOUBLE_Y), tickMaterial(color));
+    mesh.position.y = DOUBLE_Y / 2;
+    mesh.renderOrder = 6;
+    double.add(mesh);
+    return mesh;
+  });
+  for (const label of barLabels) {
+    label.position.y = DOUBLE_Y + 7;
+    label.renderOrder = 7;
+    double.add(label);
+  }
+  scene.add(double);
+  function updateDouble({ object: o, ghost: g }, aim) {
+    double.position.copy(toWorld(o, r));
+    const c = ((g.x - o.x) * Math.sin(aim) - (g.y - o.y) * Math.cos(aim)) / 2; // 接触点偏右多少毫米
+    const visible = Math.abs(c) > 2; // 直球没有两段可画
+    for (const [i, post] of posts.entries()) {
+      post.position.x = i * c;
+      post.visible = visible || i === 0;
+    }
+    for (const i of [0, 1]) {
+      bars[i].visible = barLabels[i].visible = visible;
+      bars[i].scale.x = Math.max(Math.abs(c), 0.01);
+      bars[i].position.x = barLabels[i].position.x = (i + 0.5) * c;
+    }
+  }
+
   const sight = new THREE.Color(COLORS.sight);
   const background = new THREE.Color(COLORS.background);
   let view = config.views.stand;
@@ -203,8 +255,8 @@ export function createScene(canvas, config) {
       m.quaternion.copy(topCamera.quaternion);
       m.scale.setScalar(0.5);
     }
-    const rulerShown = ruler.visible;
-    ruler.visible = false; // 俯视图里只看球的位置
+    const shown = [ruler, double].map((g) => g.visible);
+    ruler.visible = double.visible = false; // 俯视图里只看球的位置
     const y = canvas.height - rect.top - rect.height;
     renderer.setScissorTest(true);
     renderer.setScissor(rect.left, y, rect.width, rect.height);
@@ -213,7 +265,7 @@ export function createScene(canvas, config) {
     renderer.render(scene, topCamera);
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, canvas.width, canvas.height);
-    ruler.visible = rulerShown;
+    [ruler.visible, double.visible] = shown;
   }
 
   return {
@@ -244,6 +296,38 @@ export function createScene(canvas, config) {
         line.scale.x = angle === highlight ? 2 : 1;
         label.material.color.set(angle === highlight ? 0xff8fd6 : 0xffffff);
       }
+    },
+
+    /** 红球上的正确接触点。 */
+    showContact(layout) {
+      contactDot.visible = Boolean(layout);
+      if (!layout) return;
+      const k = r / dist(layout.object, layout.ghost);
+      contactDot.position.copy(toWorld({
+        x: layout.object.x + k * (layout.ghost.x - layout.object.x),
+        y: layout.object.y + k * (layout.ghost.y - layout.object.y),
+      }, r));
+    },
+
+    /** 玩家标的接触点。offset：从白球看过去，离红球中心多少个半径，正 = 右边。 */
+    showGuess(layout, offset = 0) {
+      guessDot.visible = Boolean(layout);
+      if (!layout) return;
+      const { cue: c, object: o } = layout;
+      const a = Math.atan2(o.y - c.y, o.x - c.x), depth = Math.sqrt(1 - offset ** 2);
+      guessDot.position.copy(toWorld({
+        x: o.x + r * (offset * Math.sin(a) - depth * Math.cos(a)),
+        y: o.y + r * (-offset * Math.cos(a) - depth * Math.sin(a)),
+      }, r));
+    },
+
+    /** 瞄点 = 接触点的两倍距离。 */
+    showDouble(visible) { double.visible = visible; },
+
+    /** 远近对比：白球走向和进袋方向，画在球前面。null 表示不画。 */
+    showLines(layout) {
+      farLines[0](layout?.cue, layout?.ghost);
+      farLines[1](layout?.ghost, layout?.pocket);
     },
 
     /** 看角度：0 不显示，1 白球走向和进袋方向两条线，2 再加钟面。 */
@@ -297,32 +381,19 @@ export function createScene(canvas, config) {
 
     /** inset：俯视放大图的位置（CSS 像素），null 表示不画。sight：是否画瞄准线。 */
     render(layout, aimAngle, { inset = null, sight: showSight = true } = {}) {
-      const at = (d) => ({
-        x: layout.cue.x + d * Math.cos(aimAngle),
-        y: layout.cue.y + d * Math.sin(aimAngle),
-      });
-      if (view.top) { // 俯视：假想球在画面中间偏下，瞄准方向朝上
-        const middle = toWorld({
-          x: layout.ghost.x + view.ahead * Math.cos(aimAngle),
-          y: layout.ghost.y + view.ahead * Math.sin(aimAngle),
-        });
-        camera.position.copy(middle).setY(view.height);
-        camera.up.copy(toWorld({ x: Math.cos(aimAngle), y: Math.sin(aimAngle) }));
-        camera.lookAt(middle);
-        camera.fov = 2 * Math.atan(view.span / 2 / view.height) * 180 / Math.PI;
-      } else {
-        camera.position.copy(toWorld(at(-view.back), view.height));
-        camera.up.set(0, 1, 0);
-        camera.lookAt(toWorld(at(view.lookAhead), r));
-        camera.fov = verticalFov(view.hfovDeg, camera.aspect);
-      }
+      const pose = cameraPose(view, layout, aimAngle, camera.aspect, config);
+      camera.position.copy(toWorld(pose.position, pose.position.z));
+      camera.up.copy(toWorld(pose.up, pose.up.z));
+      camera.lookAt(toWorld(pose.target, pose.target.z));
+      camera.fov = pose.fov;
       camera.updateProjectionMatrix();
       for (const m of [mark, yourMark]) {
         m.quaternion.copy(camera.quaternion);
         m.scale.setScalar(1);
       }
 
-      ruler.rotation.y = aimAngle - Math.PI / 2;
+      ruler.rotation.y = double.rotation.y = aimAngle - Math.PI / 2;
+      if (double.visible) updateDouble(layout, aimAngle);
 
       renderer.setClearColor(background);
       renderer.render(scene, camera);
