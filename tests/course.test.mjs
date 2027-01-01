@@ -6,7 +6,7 @@ import {
 } from '../src/geometry.js';
 import { pocketInView } from '../src/motion.js';
 import {
-  STAGES, TARGETS, afterShot, aimOffset, courseLayout, drawAngle, loadStage, missAdvice, saveStage,
+  STAGES, TARGETS, afterPick, afterShot, aimOffset, clockHour, clockText, courseLayout, drawAngle, loadStage, missAdvice, saveStage,
   startAim, startStep,
 } from '../src/course.js';
 
@@ -66,9 +66,10 @@ test('开局不能直接打进，否则不用瞄', () => {
     if (a === 0) assert.ok(!pots(l, startAim(l, CONFIG, () => k)));
 });
 
-test('六关：角度顺序固定，混合关包含全部角度', () => {
-  assert.deepEqual(STAGES.map((s) => s.angles), [[0], [30], [15], [45], [60], ANGLES]);
-  for (const s of STAGES) assert.ok(s.label && s.ask && s.done);
+test('七关：角度顺序固定，混合和认角度包含全部角度', () => {
+  assert.deepEqual(STAGES.map((s) => s.angles), [[0], [30], [15], [45], [60], ANGLES, ANGLES]);
+  assert.deepEqual(STAGES.map((s) => Boolean(s.read)), [false, false, false, false, false, false, true]);
+  for (const s of STAGES) assert.ok(s.label && s.ask && (s.done || s.read));
   let deck = [];
   const drawn = [];
   for (let i = 0; i < 5; i++) { const d = drawAngle(deck, ANGLES); deck = d.deck; drawn.push(d.angle); }
@@ -139,11 +140,53 @@ test('进度：只存关卡号；内容坏了或不能存时从第 1 关开始',
   saveStage(3, storage);
   assert.deepEqual(Object.values(box), ['3']);
   assert.equal(loadStage(storage), 3);
-  for (const bad of ['', 'abc', '-1', '7', '99', '1.5', 'null']) {
+  saveStage(6, storage); // 旧版六关全过，现在应从第 7 关继续
+  assert.equal(STAGES[loadStage(storage)].read, true);
+  for (const bad of ['', 'abc', '-1', '8', '99', '1.5', 'null']) {
     box[Object.keys(box)[0]] = bad;
     assert.equal(loadStage(storage), 0, bad);
   }
   const broken = { getItem() { throw new Error('禁用'); }, setItem() { throw new Error('禁用'); } };
   assert.equal(loadStage(broken), 0);
   saveStage(2, broken);
+});
+
+test('认角度：选对 3 次往下走，选错不扣', () => {
+  let r = { run: startStep(6, 1) };
+  for (const correct of [true, false, true]) {
+    r = afterPick(r.run, correct, CONFIG);
+    assert.equal(r.outcome, 'ball');
+  }
+  r = afterPick(r.run, true, CONFIG);
+  assert.deepEqual([r.outcome, r.run.step, r.run.potted], ['step', 2, 0]);
+});
+
+test('钟面：文字与球局里袋口的真实方向一致', () => {
+  for (const a of ANGLES) for (const l of extremes(a)) {
+    const toPocket = Math.atan2(l.pocket.y - l.ghost.y, l.pocket.x - l.ghost.x);
+    const clockwise = l.aimAngle - toPocket; // 瞄准方向为 12 点，顺时针为正
+    const hand = clockHour(a, l.cutSide) * 30 * DEG;
+    near(Math.cos(hand - clockwise), 1, 1e-12);
+  }
+  assert.deepEqual(ANGLES.map((a) => clockText(a, RIGHT)),
+    ['12 点', '12 点半的位置', '1 点', '1 点半的位置', '2 点']);
+  assert.deepEqual(ANGLES.map((a) => clockText(a, LEFT)),
+    ['12 点', '11 点半的位置', '11 点', '10 点半的位置', '10 点']);
+});
+
+test('课文说“用白球到红球的连线来量，角度会看小”，必须属实', () => {
+  for (const a of ANGLES.slice(1)) for (const l of extremes(a)) {
+    const centers = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
+    const toPocket = Math.atan2(l.pocket.y - l.object.y, l.pocket.x - l.object.x);
+    const seen = Math.acos(Math.cos(centers - toPocket)) / DEG;
+    assert.ok(seen < a - 1, `${a}° 看成 ${seen.toFixed(1)}°`);
+  }
+});
+
+test('俯视认角度的球局也在台面内', () => {
+  for (const a of ANGLES) for (const side of sides) for (const k of [0, 0.499, 0.5, 0.999]) {
+    const l = courseLayout(a, side, CONFIG, () => k, CONFIG.topCueToGhost);
+    for (const b of [l.cue, l.object, l.ghost]) assert.ok(isOnTable(b, CONFIG));
+    assert.ok(dist(l.cue, l.ghost) <= CONFIG.topCueToGhost[1] + 1e-6);
+  }
 });

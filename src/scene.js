@@ -118,6 +118,52 @@ export function createScene(canvas, config) {
   const guide = path(0x9fe8ff, r); // 画在球心高度，看起来才会穿过两个球心
   const correctPath = path(0xffffff, 0.8);
   const yourPath = path(COLORS.yours, 1.2);
+  const angleAim = path(COLORS.sight, 1.6); // 看角度用的两条线
+  const anglePot = path(0x9fe8ff, 2);
+
+  /** 文字小牌，宽是高的两倍。 */
+  const textLabel = (text, height) => {
+    const picture = document.createElement('canvas');
+    picture.width = 128; picture.height = 64;
+    const pen = picture.getContext('2d');
+    Object.assign(pen, { font: '700 54px system-ui, sans-serif', textAlign: 'center', textBaseline: 'middle',
+      fillStyle: '#fff', strokeStyle: '#15181c', lineWidth: 12, lineJoin: 'round' });
+    pen.strokeText(text, 64, 34);
+    pen.fillText(text, 64, 34);
+    const texture = new THREE.CanvasTexture(picture);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.Mesh(new THREE.PlaneGeometry(2 * height, height), new THREE.MeshBasicMaterial({
+      map: texture, depthTest: false, transparent: true,
+    }));
+  };
+
+  // 钟面：平放在台布上，中心在假想球下方，12 点朝瞄准方向。
+  const clock = new THREE.Group();
+  const CLOCK_R = 95;
+  const flat = (geometry, color, opacity, order) => {
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      color, opacity, transparent: true, depthWrite: false,
+    }));
+    mesh.renderOrder = order;
+    clock.add(mesh);
+    return mesh;
+  };
+  flat(new THREE.CircleGeometry(CLOCK_R + 24, 96), 0x15181c, 0.55, 1);
+  const wedge = flat(new THREE.BufferGeometry(), 0x9fe8ff, 0.45, 2);
+  flat(new THREE.RingGeometry(CLOCK_R - 1, CLOCK_R + 1, 96), 0xffffff, 1, 3);
+  for (let half = 0; half < 24; half++) { // 每半小时一格
+    const turn = -half * Math.PI / 12, long = half % 2 ? 7 : 13;
+    const tick = flat(new THREE.PlaneGeometry(2, long), 0xffffff, 1, 3);
+    tick.position.set(-Math.sin(turn) * (CLOCK_R - long / 2), Math.cos(turn) * (CLOCK_R - long / 2), 0);
+    tick.rotation.z = turn;
+    if (half % 2) continue;
+    const label = textLabel(half / 2 || 12, 20);
+    label.material.depthTest = true;
+    label.position.set(-Math.sin(turn) * (CLOCK_R + 12), Math.cos(turn) * (CLOCK_R + 12), 0);
+    label.renderOrder = 4;
+    clock.add(label);
+  }
+  scene.add(clock);
 
   // 瞄点刻度：每个角度一条竖线，从红球中心的高度到球顶上方，上面标角度。始终垂直于瞄准方向。
   const ruler = new THREE.Group();
@@ -127,18 +173,7 @@ export function createScene(canvas, config) {
   const ticks = config.course.angles.map((angle) => {
     const line = new THREE.Mesh(new THREE.PlaneGeometry(1, RULER_TOP), normalTick);
     line.position.y = RULER_TOP / 2;
-    const picture = document.createElement('canvas');
-    picture.width = 128; picture.height = 64;
-    const pen = picture.getContext('2d');
-    Object.assign(pen, { font: '700 54px system-ui, sans-serif', textAlign: 'center', textBaseline: 'middle',
-      fillStyle: '#fff', strokeStyle: '#15181c', lineWidth: 12, lineJoin: 'round' });
-    pen.strokeText(angle, 64, 34);
-    pen.fillText(angle, 64, 34);
-    const texture = new THREE.CanvasTexture(picture);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    const label = new THREE.Mesh(new THREE.PlaneGeometry(14, 7), new THREE.MeshBasicMaterial({
-      map: texture, depthTest: false, transparent: true,
-    }));
+    const label = textLabel(angle, 7);
     label.position.y = RULER_TOP + 4;
     line.renderOrder = 6;
     label.renderOrder = 7;
@@ -211,6 +246,25 @@ export function createScene(canvas, config) {
       }
     },
 
+    /** 看角度：0 不显示，1 白球走向和进袋方向两条线，2 再加钟面。 */
+    showClock(level, layout) {
+      clock.visible = level > 1;
+      angleAim(null);
+      anglePot(null);
+      if (!level) return;
+      const { ghost: center, aimAngle, cutAngle, cutSide } = layout;
+      angleAim(layout.cue, {
+        x: center.x + 130 * Math.cos(aimAngle), y: center.y + 130 * Math.sin(aimAngle),
+      });
+      anglePot(center, layout.pocket);
+      clock.position.copy(toWorld(center, 0.8));
+      clock.rotation.set(-Math.PI / 2, 0, aimAngle - Math.PI / 2);
+      wedge.geometry.dispose();
+      wedge.geometry = new THREE.CircleGeometry(
+        CLOCK_R, 48, Math.PI / 2 - (cutSide > 0 ? cutAngle : 0), cutAngle,
+      );
+    },
+
     /** 练习答案。null 表示清除；contact 为 null 表示没碰到目标球。 */
     showAnswer(answer) {
       const contact = answer?.contact;
@@ -247,9 +301,21 @@ export function createScene(canvas, config) {
         x: layout.cue.x + d * Math.cos(aimAngle),
         y: layout.cue.y + d * Math.sin(aimAngle),
       });
-      camera.position.copy(toWorld(at(-view.back), view.height));
-      camera.lookAt(toWorld(at(view.lookAhead), r));
-      camera.fov = verticalFov(view.hfovDeg, camera.aspect);
+      if (view.top) { // 俯视：假想球在画面中间偏下，瞄准方向朝上
+        const middle = toWorld({
+          x: layout.ghost.x + view.ahead * Math.cos(aimAngle),
+          y: layout.ghost.y + view.ahead * Math.sin(aimAngle),
+        });
+        camera.position.copy(middle).setY(view.height);
+        camera.up.copy(toWorld({ x: Math.cos(aimAngle), y: Math.sin(aimAngle) }));
+        camera.lookAt(middle);
+        camera.fov = 2 * Math.atan(view.span / 2 / view.height) * 180 / Math.PI;
+      } else {
+        camera.position.copy(toWorld(at(-view.back), view.height));
+        camera.up.set(0, 1, 0);
+        camera.lookAt(toWorld(at(view.lookAhead), r));
+        camera.fov = verticalFov(view.hfovDeg, camera.aspect);
+      }
       camera.updateProjectionMatrix();
       for (const m of [mark, yourMark]) {
         m.quaternion.copy(camera.quaternion);

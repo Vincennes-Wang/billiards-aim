@@ -40,6 +40,7 @@ export function reliableTaps() {
   let handledAt = -Infinity;
 
   document.addEventListener('pointerdown', (e) => {
+    handledAt = -Infinity; // 新的一次点按，不再拦截
     const button = e.target.closest?.('button:not([data-native-click])');
     if (button && e.button === 0) pressed.set(e.pointerId, button);
   });

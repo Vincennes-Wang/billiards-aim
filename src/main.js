@@ -4,9 +4,9 @@ import {
   randomLayout, layoutTolerance, hitThickness, coverageLabel,
 } from './geometry.js';
 import { planShot, pocketInView } from './motion.js';
-import { LESSON, lessonLayout } from './lesson.js';
+import { ANGLE_LESSON, LESSON, angleLayout, lessonLayout } from './lesson.js';
 import {
-  STAGES, TARGETS, TEST_STEP, afterShot, courseLayout, drawAngle, loadStage, missAdvice,
+  STAGES, TARGETS, TEST_STEP, afterPick, afterShot, clockText, courseLayout, drawAngle, loadStage, missAdvice,
   saveStage, startAim, startStep,
 } from './course.js';
 import { createScene } from './scene.js';
@@ -19,7 +19,7 @@ const scene = createScene(canvas, CONFIG);
 const tolerance = aimTolerance(CONFIG);
 
 // phase：menu 菜单 / teach 课程讲解 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果
-//        report 练习小结 / summary 精度测试整组结果
+//        pick 选角度 / report 练习小结 / summary 精度测试整组结果
 // mode：course 分角度训练 / practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
 const state = {
   phase: 'menu', mode: 'test', viewKey: 'low', speed: 'coarse',
@@ -29,9 +29,11 @@ const state = {
   answers: [], // 上次小结之后每题的第一次结果，也只留在内存里
   hint: 0, // 本题用到的提示：0 没有，1 进球线，2 假想球
   // 分角度训练
-  intro: null, // 第 1 关开头讲到第几步；null 表示不在讲解
+  intro: null, // 关卡开头讲到第几步；null 表示不在讲解
+  overhead: false, // 正在用俯视镜头看角度
+  coachThen: null, // 顶部说明里的按钮点了以后做什么
   run: startStep(0, 0), // 关卡、步骤、辅助等，规则在 course.js
-  demoShown: false, outcome: null, side: LEFT, angle: 0, deck: [],
+  outcome: null, side: LEFT, angle: 0, deck: [],
   reached: loadStage(), // 打到第几关，只有这个数存在本机
   animation: 0, // 每次换球或退出时加一，让旧动画停下
 };
@@ -39,11 +41,21 @@ state.aim = state.layout.aimAngle;
 
 const isPortrait = () => window.innerHeight > window.innerWidth;
 
+/** 黄色瞄准线。过关测试和自由练习瞄准时不画，出杆后或用了提示才画。 */
+function sightShown() {
+  const { mode, phase, run, hint } = state;
+  if (mode === 'test') return true;
+  if (state.overhead || phase === 'pick') return false;
+  if (mode === 'course' && state.intro !== null) return false;
+  if (phase !== 'aiming') return true;
+  return mode === 'course' ? run.step < TEST_STEP || run.aid > 0 : hint > 0;
+}
+
 function render() {
   const answered = state.mode !== 'test' && state.phase === 'result';
   scene.render(state.layout, state.aim, {
     inset: answered ? $('inset').getBoundingClientRect() : null,
-    sight: state.mode !== 'course' || state.intro === null, // 讲进球线时不画瞄准线，免得混淆
+    sight: sightShown(),
   });
 }
 
@@ -92,12 +104,14 @@ function setHint(level) {
 /** 摆好球，从瞄准目标球中心开始，不提示答案在哪边附近。 */
 function placeBalls(layout, hint = 0) {
   state.animation += 1;
+  state.overhead = false;
   setView(state.viewKey); // 看答案时可能临时换过视角
   state.layout = layout;
   state.aim = Math.atan2(layout.object.y - layout.cue.y, layout.object.x - layout.cue.x);
   scene.setLayout(layout);
   scene.showAnswer(null);
   scene.showRuler(null);
+  scene.showClock(0);
   setHint(hint);
   setSpeed('coarse');
 }
@@ -106,9 +120,10 @@ function placeBalls(layout, hint = 0) {
 
 const STEP_COUNT = TEST_STEP + 1;
 
-function coach(text, action = null) {
+function coach(text, action = null, then = null) {
+  state.coachThen = then;
   const { stage, step } = state.run;
-  $('coach-title').textContent = state.intro !== null ? '开始前' : `第 ${stage + 1} 关 ${step + 1}/${STEP_COUNT}`;
+  $('coach-title').textContent = state.intro !== null ? (stage ? '看角度' : '开始前') : `第 ${stage + 1} 关 ${step + 1}/${STEP_COUNT}`;
   $('coach-text').textContent = text;
   $('coach-action').hidden = !action;
   $('coach-action').textContent = action ?? '';
@@ -117,38 +132,72 @@ function coach(text, action = null) {
 function startStage(stage) {
   setMode('course');
   Object.assign(state, { run: startStep(stage, 0), deck: [], viewKey: 'low' });
-  if (stage === 0) startIntro(0);
+  if (stage < 2) startIntro(0);
   else startDemo();
 }
 
-/** 第 1 关开头：进球线和假想球。 */
+/** 换成俯视镜头，从假想球正上方看角度。level 见 scene.showClock。 */
+function lookDown(level) {
+  state.overhead = true;
+  state.aim = state.layout.aimAngle;
+  scene.setView(CONFIG.topView);
+  scene.showGhost(true);
+  scene.showClock(level, state.layout);
+  draw();
+}
+
+/** 关卡开头的讲解。第 1 关讲进球线和假想球，第 2 关讲怎么看角度。先提问，点按钮后揭晓。 */
 function startIntro(index) {
+  const angles = state.run.stage === 1;
+  const steps = angles ? ANGLE_LESSON : LESSON;
+  const step = steps[index];
   state.intro = index;
-  placeBalls(lessonLayout(CONFIG), LESSON[index].hint - 1); // 第 2 步保留第 1 步画出的进球线
-  scene.setView(CONFIG.teachView);
-  coach(LESSON[index].ask, LESSON[index].action);
+  if (angles) {
+    placeBalls(angleLayout(CONFIG));
+    lookDown(steps[index - 1]?.clock ?? 0);
+  } else {
+    placeBalls(lessonLayout(CONFIG), step.hint - 1); // 第 2 步保留第 1 步画出的进球线
+    scene.setView(CONFIG.teachView);
+  }
+  const next = () => (index < steps.length - 1 ? startIntro(index + 1) : startDemo());
+  coach(step.ask, step.action, () => {
+    if (angles) lookDown(step.clock);
+    else setHint(step.hint);
+    coach(step.done, '下一步', next);
+  });
   setPhase('teach');
 }
 
 /** 摆一个新球：左右轮流，角度按关卡抽。 */
-function placeCourseBall() {
+function placeCourseBall(cueToGhost) {
   state.side = -state.side;
   const { angles } = STAGES[state.run.stage];
   Object.assign(state, drawAngle(state.deck, angles));
-  const layout = courseLayout(state.angle, state.side, CONFIG);
+  const layout = courseLayout(state.angle, state.side, CONFIG, Math.random, cueToGhost);
   placeBalls(layout);
   state.aim = startAim(layout, CONFIG);
 }
 
 function startDemo() {
-  Object.assign(state, { intro: null, demoShown: false });
-  placeCourseBall();
-  coach(STAGES[state.run.stage].ask, '看示范');
+  state.intro = null;
+  const { read, ask } = STAGES[state.run.stage];
+  const start = () => {
+    state.run = startStep(state.run.stage, 1);
+    courseBall();
+  };
+  placeCourseBall(read ? CONFIG.topCueToGhost : undefined);
+  if (read) {
+    lookDown(0);
+    coach(ask, '看示范', () => {
+      lookDown(2);
+      coach(`钟面放在假想球上，黄线指 12 点。${angleAnswer()}`, '我来试试', start);
+    });
+  } else coach(ask, '看示范', () => playDemo(start));
   setPhase('teach');
 }
 
 /** 示范：显示刻度，瞄准线慢慢转到瞄点，然后打进。 */
-function playDemo() {
+function playDemo(then) {
   const { layout, aim: from } = state;
   coach(STAGES[state.run.stage].done);
   scene.showRuler(layout, state.angle);
@@ -160,32 +209,43 @@ function playDemo() {
     const shot = planShot(layout, state.aim, CONFIG);
     animate(shot.duration + CONFIG.motion.pause, (t) => scene.setBalls(shot.at(t)), () => {
       scene.setLayout(layout);
-      coach(STAGES[state.run.stage].done, '我来试试');
+      coach(STAGES[state.run.stage].done, '我来试试', then);
       draw();
     });
   });
 }
 
-function coachAction() {
-  if (state.intro !== null) {
-    const step = LESSON[state.intro];
-    if (state.hint < step.hint) {
-      setHint(step.hint);
-      coach(step.done, '下一步');
-    } else if (state.intro < LESSON.length - 1) startIntro(state.intro + 1);
-    else startDemo();
-  } else if (!state.demoShown) {
-    state.demoShown = true;
-    playDemo();
-  } else {
-    state.run = startStep(state.run.stage, 1);
-    courseBall();
-  }
+const angleAnswer = () => `蓝线指 ${clockText(state.angle, state.side)}：${state.angle}°。`;
+
+/** 第 7 关第 2、3 步：选角度。先俯视，再换成站立视角。 */
+function askAngle() {
+  const top = state.run.step === 1;
+  placeCourseBall(top ? CONFIG.topCueToGhost : undefined);
+  if (top) lookDown(0);
+  else scene.setView(CONFIG.views.stand);
+  const count = `已答对 ${state.run.potted}/${CONFIG.course.picksNeeded}。`;
+  coach((top ? '这球多少度？想象钟面放在假想球上。' : '站着看，多少度？先想假想球，再想钟面。') + count);
+  setPhase('pick');
+}
+
+function answerAngle(picked) {
+  if (state.phase !== 'pick') return;
+  const correct = picked === state.angle;
+  const { run, outcome } = afterPick(state.run, correct, CONFIG);
+  coach(`${correct ? '对。' : `不是 ${picked}°。`}${angleAnswer()}`,
+    outcome === 'step' ? '下一步' : '下一球', courseBall);
+  state.run = run; // 标题先按这一步写好，再进入下一步
+  lookDown(2);
+  setPhase('teach');
 }
 
 /** 打一球：新球，或没进后重打同一球。 */
 function courseBall() {
   const { run } = state;
+  if (STAGES[run.stage].read && run.step < TEST_STEP) {
+    askAngle();
+    return;
+  }
   if (run.retry) {
     placeBalls(state.layout);
     state.aim = startAim(state.layout, CONFIG);
@@ -202,7 +262,8 @@ function courseText() {
   if (run.aid === 2) return `${angle}°：黄线对准粉色刻度，也就是${TARGETS[angle]}。`;
   if (run.aid === 1) return `${angle}°：${run.retry ? '再打这一球，这次有刻度' : '粉色标记没有了，自己在刻度上找'}。`;
   const { testBalls, testNeeded } = CONFIG.course;
-  return `${angle}° · 过关：${testBalls} 球进 ${testNeeded}。第 ${run.potted + run.missed + 1} 球，已进 ${run.potted}。`;
+  const what = STAGES[run.stage].read ? '自己认角度，用白球中心瞄' : `${angle}°，没有黄线，用白球中心瞄`;
+  return `${what}。${testBalls} 球进 ${testNeeded} 过关：第 ${run.potted + run.missed + 1} 球，已进 ${run.potted}。`;
 }
 
 /** 记下这一球的结果，返回结果条上的说明和按钮文字。 */
@@ -221,8 +282,8 @@ function finishCourseBall(potted) {
     retry: [missAdvice(layout, aim), '再打这一球'],
     ball: [rule, '下一球'],
     step: [`${rule}下一步少一点帮助。`, '下一步'],
-    failed: ['这组没过关。先看着刻度再练两球。', '再练练'],
-    passed: [last ? '混合关过了。别的角度，用这几个瞄点来估。' : `第 ${stage + 1} 关过了。${rule}`,
+    failed: [STAGES[stage].read ? '这组没过关。先再练练认角度。' : '这组没过关。先看着刻度再练两球。', '再练练'],
+    passed: [last ? `过关了。${rule}别的角度，用这几个瞄点来估。` : `第 ${stage + 1} 关过了。${rule}`,
       last ? '自由练习' : '下一关'],
   }[outcome];
 }
@@ -238,7 +299,7 @@ function showMenu() {
   const { reached } = state;
   const next = Math.min(reached, STAGES.length - 1);
   $('continue').textContent = reached === 0 ? '从第 1 关开始'
-    : reached < STAGES.length ? `继续：第 ${next + 1} 关 ${STAGES[next].label}` : '六关已过，再练混合';
+    : reached < STAGES.length ? `继续：第 ${next + 1} 关 ${STAGES[next].label}` : '七关已过，再练认角度';
   $('continue').onclick = () => startStage(next);
   for (const button of $('stages').children)
     button.classList.toggle('passed', Number(button.dataset.stage) < reached);
@@ -361,6 +422,7 @@ function startTrial() {
   scene.showHint(0);
   scene.showGhost(true);
   scene.showRuler(null);
+  scene.showClock(0);
   scene.showAnswer(null);
   setSpeed('coarse');
   $('progress').textContent =
@@ -489,7 +551,14 @@ for (const [index, stage] of STAGES.entries()) {
   $('stages').append(button);
 }
 $('retry').addEventListener('click', () => startQuestion(state.layout, true));
-$('coach-action').addEventListener('click', coachAction);
+$('coach-action').addEventListener('click', () => state.coachThen?.());
+for (const angle of CONFIG.course.angles) {
+  const button = document.createElement('button');
+  button.textContent = `${angle}°`;
+  button.dataset.angle = angle;
+  button.addEventListener('click', () => answerAngle(angle));
+  $('picks').append(button);
+}
 $('hint').addEventListener('click', () => {
   setHint(Math.min(state.hint + 1, 2));
   showScore();
@@ -514,6 +583,7 @@ scene.setLayout(state.layout);
 scene.showHint(0);
 scene.showGhost(true);
 scene.showRuler(null);
+scene.showClock(0);
 scene.showAnswer(null);
 setView(state.viewKey);
 resize();

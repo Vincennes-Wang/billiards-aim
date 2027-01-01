@@ -9,21 +9,21 @@
 <script type="importmap">
 {
   "imports": {
-    "./src/config.js": "./src/config.js?v=890b9addaf",
-    "./src/course.js": "./src/course.js?v=af659fe446",
+    "./src/config.js": "./src/config.js?v=4917a68ff4",
+    "./src/course.js": "./src/course.js?v=7f43ba7d78",
     "./src/geometry.js": "./src/geometry.js?v=462eea1fe1",
-    "./src/input.js": "./src/input.js?v=955fd180be",
-    "./src/lesson.js": "./src/lesson.js?v=c1b678f8a0",
-    "./src/main.js": "./src/main.js?v=4bf47da467",
+    "./src/input.js": "./src/input.js?v=0c6bc17171",
+    "./src/lesson.js": "./src/lesson.js?v=d5b72ccbe7",
+    "./src/main.js": "./src/main.js?v=146800a029",
     "./src/motion.js": "./src/motion.js?v=faf0c7aa09",
-    "./src/scene.js": "./src/scene.js?v=711fcb9797",
+    "./src/scene.js": "./src/scene.js?v=7137584bfe",
     "./src/session.js": "./src/session.js?v=4ea413ef0d",
     "./vendor/three/three.core.js": "./vendor/three/three.core.js?v=d1b3990884",
     "./vendor/three/three.module.js": "./vendor/three/three.module.js?v=39285d39d3"
   }
 }
 </script>
-<link rel="stylesheet" href="style.css?v=e737097d47">
+<link rel="stylesheet" href="style.css?v=5072779d1d">
 <script>
   // 手机上看不到控制台：出错时直接显示在页面上，方便截图。
   addEventListener('error', function (e) {
@@ -63,13 +63,15 @@
   </div>
 </div>
 
+<div id="picks" role="group" aria-label="选角度"></div>
+
 <section id="menu" class="panel scroll">
   <h1>台球瞄准练习</h1>
-  <p>六关学会每种角度瞄哪里。从近袋的球开始，打不进会加提示。</p>
+  <p>七关学会看角度、找瞄点。从近袋的球开始，打不进会加提示。</p>
   <button id="continue" class="primary"></button>
   <div id="stages"></div>
   <h2>自由练习</h2>
-  <p>随机球局，自己判断角度和瞄点。所有球局按理想碰撞计算，未计球之间的摩擦。</p>
+  <p>随机球局，没有黄线，用白球中心瞄；点“提示”会出现黄线。所有球局按理想碰撞计算，未计球之间的摩擦。</p>
   <div id="levels"></div>
   <h2>精度测试</h2>
   <p>拖动屏幕，让黄线对准半透明假想球的中心标记。每组 <span id="intro-count"></span> 次，偏差不超过 <span id="intro-tolerance"></span> 毫米为合格。</p>
@@ -118,6 +120,6 @@
 <div id="rotate"><p>请把手机横过来</p></div>
 <p id="error" hidden></p>
 
-<script type="module" src="src/main.js?v=4bf47da467"></script>
+<script type="module" src="src/main.js?v=146800a029"></script>
 </body>
 </html>

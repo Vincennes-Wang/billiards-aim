@@ -41,6 +41,10 @@ export const STAGES = [
     ask: '五种角度混着来，每球都告诉你角度。先复习一遍。',
     done: '0° 中心，15° 正中间，30° 边缘，45° 外 1/5 个球，60° 外 3/8 个球。',
   },
+  {
+    label: '认角度', angles: [0, 15, 30, 45, 60], read: true, // 不告诉角度，第 2、3 步是选角度
+    ask: '真打球时没人告诉你角度，要自己认。这球是多少度？',
+  },
 ];
 
 /** 瞄准线离红球中心多少毫米。 */
@@ -49,11 +53,13 @@ export const aimOffset = (angleDeg, config) => config.ballDiameter * Math.sin(an
 const pick = ([min, max], random) => min + (max - min) * random();
 
 /** 近袋球局：红球在袋口正前方，角度和切向固定。 */
-export function courseLayout(angleDeg, cutSide, config, random = Math.random) {
+export function courseLayout(
+  angleDeg, cutSide, config, random = Math.random, cueToGhost = config.course.cueToGhost,
+) {
   return buildLayout({
     corner: random() < 0.5 ? LEFT : RIGHT, cutSide, cutAngle: angleDeg * DEG, offAxis: 0,
     objectToPocket: pick(config.course.objectToPocket, random),
-    cueToGhost: pick(config.course.cueToGhost, random),
+    cueToGhost: pick(cueToGhost, random),
   }, config);
 }
 
@@ -97,6 +103,23 @@ export function afterShot(run, potted, config) {
     return { run: startStep(run.stage, run.step + 1), outcome: 'step' };
   }
   return { run: next, outcome: 'ball' };
+}
+
+/** 选完一次角度后怎么走。选对 picksNeeded 次往下走；选错不扣，换一球。 */
+export function afterPick(run, correct, config) {
+  const potted = run.potted + (correct ? 1 : 0);
+  return potted >= config.course.picksNeeded
+    ? { run: startStep(run.stage, run.step + 1), outcome: 'step' }
+    : { run: { ...run, potted }, outcome: 'ball' };
+}
+
+/** 钟面中心放在假想球上、瞄准方向是 12 点时，袋口指向几点。1.5 表示 1 点半的位置。 */
+export const clockHour = (angleDeg, cutSide) => ((cutSide * angleDeg) / 30 + 12) % 12 || 12;
+
+export function clockText(angleDeg, cutSide) {
+  const hour = clockHour(angleDeg, cutSide);
+  const whole = Math.floor(hour) || 12;
+  return hour % 1 ? `${whole} 点半的位置` : `${whole} 点`;
 }
 
 /** 没进时下一次怎么改。 */

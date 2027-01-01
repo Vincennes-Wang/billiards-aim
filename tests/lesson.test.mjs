@@ -5,7 +5,7 @@ import {
   DEG, LEFT, RIGHT, buildLayout, dist, isOnTable, potLine, aimDeviation, layoutTolerance,
 } from '../src/geometry.js';
 import { planShot, pocketInView } from '../src/motion.js';
-import { LESSON, lessonLayout } from '../src/lesson.js';
+import { ANGLE_LESSON, LESSON, angleLayout, lessonLayout } from '../src/lesson.js';
 
 const near = (a, b, eps = 1e-6, msg = '') =>
   assert.ok(Math.abs(a - b) <= eps, `${msg} 实际 ${a}，期望 ${b}`);
@@ -47,7 +47,11 @@ test('示范球局：瞄目标球中心打不进，瞄假想球中心能进', ()
   assert.equal(planShot(l, l.aimAngle, CONFIG).potted, true);
 });
 
-test('讲解共两步，都有问题、按钮和答案', () => {
+test('讲解：每步都有问题、按钮和答案', () => {
   assert.deepEqual(LESSON.map((s) => s.hint), [1, 2]);
-  for (const step of LESSON) assert.ok(step.ask && step.action && step.done);
+  assert.deepEqual(ANGLE_LESSON.map((s) => s.clock), [1, 2, 2]);
+  const l = angleLayout(CONFIG); // 课文说蓝线指 1 点
+  assert.equal(l.cutSide, RIGHT);
+  near(l.cutAngle, 30 * DEG);
+  for (const step of [...LESSON, ...ANGLE_LESSON]) assert.ok(step.ask && step.action && step.done);
 });

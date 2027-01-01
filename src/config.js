@@ -21,7 +21,7 @@ export const CONFIG = {
   course: {
     angles: [0, 15, 30, 45, 60],
     objectToPocket: [120, 160], cueToGhost: [300, 450], startErrorDeg: { min: 2, max: 4 },
-    practicePots: 2, testBalls: 5, testNeeded: 4,
+    practicePots: 2, picksNeeded: 3, testBalls: 5, testNeeded: 4,
   },
 
   questionsPerReport: 10, // 练习每几题出一次小结
@@ -42,6 +42,10 @@ export const CONFIG = {
 
   // 第 1 关开头的讲解镜头：从高处靠近看目标球和袋口。
   teachView: { hfovDeg: 32, back: 300, height: 900, lookAhead: 880 },
+
+  // 俯视讲解：从假想球正上方看，瞄准方向朝上。span 是画面高度对应的毫米数，ahead 是画面中心在假想球前方多远。
+  topView: { top: true, height: 1500, span: 500, ahead: 65 },
+  topCueToGhost: [130, 150], // 俯视认角度时白球放近一点，画面里放得下
 
   // 手指向右拖，瞄准方向向右转。
   dragDegPerPx: { coarse: 0.1, fine: 0.005 },
