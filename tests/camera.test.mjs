@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { DEG, LEFT, RIGHT, buildLayout, isOnTable } from '../src/geometry.js';
+import { planReplay, planShot } from '../src/motion.js';
 import { cameraPose } from '../src/camera.js';
 import { FAR, NEAR, angleLayout, contactLayout, farLayout } from '../src/lesson.js';
 
@@ -74,5 +75,23 @@ test('走位过程：两端与固定镜头一致，离红球不会太近，画�
       assert.ok(Math.abs(o.x) < 1.5 && Math.abs(o.y) < 1, '红球应一直在画面里');
       assert.ok(project(pose, at(l.pocket)).y > project(pose, at(l.cue)).y || around, '袋口应在白球上方');
     }
+  }
+});
+
+test('慢放镜头：黄线仍在正中，碰撞前后两个球都完整可见', () => {
+  for (const side of [LEFT, RIGHT]) for (const cut of [0, 15, 30, 45, 60]) for (const mm of [-15, 0, 15]) {
+    const l = buildLayout({
+      corner: side, cutSide: side, cutAngle: cut * DEG, offAxis: 0, objectToPocket: 500, cueToGhost: 600,
+    }, CONFIG);
+    const aim = l.aimAngle - Math.asin(mm / 600), shot = planShot(l, aim, CONFIG);
+    if (!shot.hit) continue; // 60° 再偏外 15 毫米就打空了，没有慢放
+    const see = look(l, CONFIG.replayView, aim), replay = planReplay(shot, CONFIG);
+    const moment = replay.at(CONFIG.replay.before / CONFIG.replay.speed);
+    near(see(at(moment.cue)).x, 0, 1e-9, '白球在黄线上');
+    for (const ball of [moment.cue, moment.object, l.ghost])
+      for (const [dx, dy, dz] of [[R, 0, 0], [-R, 0, 0], [0, R, 0], [0, -R, 0], [0, 0, R], [0, 0, -R]]) {
+        const p = see({ x: ball.x + dx, y: ball.y + dy, z: R + dz });
+        assert.ok(Math.abs(p.x) < ASPECT && Math.abs(p.y) < 1, `${cut}° ${mm}：球在画面外 ${JSON.stringify(p)}`);
+      }
   }
 });

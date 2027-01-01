@@ -3,7 +3,7 @@ import {
   DEG, LEFT, RIGHT, makeLayout, initialAim, aimDeviation, aimTolerance,
   randomLayout, layoutTolerance, hitThickness, coverageLabel,
 } from './geometry.js';
-import { planShot, pocketInView } from './motion.js';
+import { planReplay, planShot, pocketInView } from './motion.js';
 import {
   ANGLE_LESSON, CONTACT_LESSON, FAR, LESSON, NEAR, angleLayout, contactLayout, farLayout, lessonLayout,
 } from './lesson.js';
@@ -12,16 +12,18 @@ import {
   missAdvice, saveStage, startAim, startStep,
 } from './course.js';
 import { createScene } from './scene.js';
+import { createSound } from './sound.js';
 import { attachDrag, lockPage, reliableTaps } from './input.js';
 import { summarize, formatDeviation, isPass, resultText, practiceReport } from './session.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage');
 const scene = createScene(canvas, CONFIG);
+const sound = createSound();
 const tolerance = aimTolerance(CONFIG);
 
 // phase：menu 菜单 / teach 课程讲解 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果
-//        pick 标接触点 / report 练习小结 / summary 精度测试整组结果
+//        replay 慢放 / pick 标接触点 / report 练习小结 / summary 精度测试整组结果
 // mode：course 分角度训练 / practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
 const state = {
   phase: 'menu', mode: 'test', viewKey: 'low', speed: 'coarse',
@@ -38,6 +40,8 @@ const state = {
   run: startStep(0, 0), // 关卡、步骤、辅助等，规则在 course.js
   outcome: null, side: LEFT, angle: 0, deck: [],
   reached: loadStage(), // 打到第几关，只有这个数存在本机
+  gap: null, // 击球动画里球杆离母球多远；null 表示没有球杆
+  shot: null, // 刚打的这一杆，慢放用
   animation: 0, // 每次换球或退出时加一，让旧动画停下
 };
 state.aim = state.layout.aimAngle;
@@ -54,11 +58,17 @@ function sightShown() {
   return mode === 'course' ? run.step < TEST_STEP || run.aid > 0 : hint > 0;
 }
 
+/** 球杆只跟着玩家的瞄准方向，不提示答案。精度测试不画，免得影响测量。 */
+function stickGap() {
+  return state.phase === 'aiming' && state.mode !== 'test' ? CONFIG.stick.rest : state.gap;
+}
+
 function render() {
   const answered = state.mode !== 'test' && state.phase === 'result';
   scene.render(state.layout, state.aim, {
     inset: answered ? $('inset').getBoundingClientRect() : null,
     sight: sightShown(),
+    gap: stickGap(),
   });
 }
 
@@ -115,8 +125,7 @@ function clearCourseMarks() {
 
 /** 摆好球，从瞄准目标球中心开始，不提示答案在哪边附近。 */
 function placeBalls(layout, hint = 0) {
-  state.animation += 1;
-  state.away = false;
+  Object.assign(state, { away: false, gap: null, animation: state.animation + 1 });
   setView(state.viewKey); // 看答案时可能临时换过视角
   state.layout = layout;
   state.aim = Math.atan2(layout.object.y - layout.cue.y, layout.object.x - layout.cue.x);
@@ -250,12 +259,12 @@ function playDemo(text, action, then) {
   coach(text);
   if (!STAGES[state.run.stage].read) scene.showRuler(layout, state.angle);
   const turn = Math.atan2(Math.sin(layout.aimAngle - from), Math.cos(layout.aimAngle - from));
+  state.gap = CONFIG.stick.rest;
   animate(1.6, (t) => {
     const k = Math.min(t / 1.2, 1); // 转到位后停 0.4 秒再出杆
     state.aim = from + turn * ease(k);
   }, () => {
-    const shot = planShot(layout, state.aim, CONFIG);
-    animate(shot.duration + CONFIG.motion.pause, (t) => scene.setBalls(shot.at(t)), () => {
+    playShot(planShot(layout, state.aim, CONFIG), () => {
       scene.setLayout(layout);
       coach(text, action, then);
       draw();
@@ -417,6 +426,7 @@ function courseNext() {
 
 function showMenu() {
   state.animation += 1;
+  state.gap = null;
   const { reached } = state;
   const next = Math.min(reached, STAGES.length - 1);
   $('continue').textContent = reached === 0 ? '从第 1 关开始'
@@ -475,21 +485,61 @@ function showReport() {
 function shoot() {
   const shot = planShot(state.layout, state.aim, CONFIG);
   if (shot.potted && !state.retrying && !state.hint) state.potted += 1;
-  // 俯身看不到袋口时，改用站立视角看结果。
-  if (!pocketInView(state.layout, state.aim, CONFIG.views[state.viewKey]))
-    scene.setView(CONFIG.views.stand);
+  state.shot = shot;
+  scene.setView(resultView());
   setPhase('rolling');
-
-  animate(shot.duration + CONFIG.motion.pause, (t) => scene.setBalls(shot.at(t)), () => {
+  playShot(shot, () => {
     scene.setLayout(state.layout); // 球复位，方便对照答案
     showAnswer(shot);
   });
 }
 
-/** 每帧调用 step(秒)，到时间后调用 done。换球或退出时自动停下。 */
-function animate(seconds, step, done) {
+/** 俯身看不到袋口时，改用站立视角看结果。 */
+function resultView() {
+  const view = CONFIG.views[state.viewKey];
+  return pocketInView(state.layout, state.aim, view) ? view : CONFIG.views.stand;
+}
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** 播放一杆：球、球杆和声音。 */
+function playShot(shot, done) {
+  // 不播动画时所有声音会挤在一起，只留最后一声：落袋或碰库。
+  const waiting = reducedMotion() ? shot.events.slice(-1) : [...shot.events];
+  animate(shot.duration + CONFIG.motion.pause, (t) => {
+    const position = shot.at(t);
+    scene.setBalls(position);
+    state.gap = position.stick;
+    while (waiting.length && waiting[0].time <= t) {
+      const { kind, strength } = waiting.shift();
+      sound.play(kind, strength);
+    }
+  }, () => {
+    state.gap = null;
+    done();
+  });
+}
+
+/** 慢放碰撞前后，同时显示正确的假想球。只是重看，不计数。 */
+function slowReplay() {
+  if (state.phase !== 'result' || !state.shot?.hit) return;
+  const replay = planReplay(state.shot, CONFIG);
+  clearCourseMarks();
+  scene.showAnswer(null); // 只留假想球，别的标记会挡住碰撞
+  scene.setView(CONFIG.replayView);
+  setPhase('replay');
+  animate(replay.seconds, (t) => scene.setBalls(replay.at(t)), () => {
+    scene.setLayout(state.layout);
+    scene.setView(resultView());
+    showAnswerMarks();
+    setPhase('result');
+  }, true);
+}
+
+/** 每帧调用 step(秒)，到时间后调用 done。换球或退出时自动停下。always：减少动态效果时也照常播放。 */
+function animate(seconds, step, done, always = false) {
   const startedAt = performance.now();
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = reducedMotion() && !always;
   state.animation += 1;
   const mine = state.animation;
   const frame = () => {
@@ -505,7 +555,20 @@ function animate(seconds, step, done) {
 
 const THICKNESS = { thick: '打厚了', thin: '打薄了', left: '偏左', right: '偏右' };
 
-function showAnswer({ hit, potted, end }) {
+/** 桌上的答案：正确位置、你的位置和两条路线，训练时再加刻度。 */
+function showAnswerMarks() {
+  const { layout, shot } = state;
+  scene.showHint(0);
+  scene.showGhost(true);
+  scene.showAnswer({ object: layout.object, pocket: layout.pocket, contact: shot.hit?.contact, end: shot.end });
+  if (state.mode !== 'course') return;
+  if (STAGES[state.run.stage].read) {
+    scene.showContact(layout);
+    scene.showDouble(true);
+  } else scene.showRuler(layout, state.angle);
+}
+
+function showAnswer({ hit, potted }) {
   const { layout } = state;
   const deviation = aimDeviation(layout.cue, layout.ghost, state.aim);
   const thickness = hitThickness(layout, deviation);
@@ -513,9 +576,7 @@ function showAnswer({ hit, potted, end }) {
     state.answers.push({ deviation, thickness, potted, hinted: state.hint > 0 });
   const allowed = layoutTolerance(layout, CONFIG).toFixed(1);
 
-  scene.showHint(0);
-  scene.showGhost(true);
-  scene.showAnswer({ object: layout.object, pocket: layout.pocket, contact: hit?.contact, end });
+  showAnswerMarks();
 
   const size = Math.abs(deviation).toFixed(1);
   const how = size === '0.0' ? '正中' : `${THICKNESS[thickness]} ${size} 毫米`;
@@ -526,13 +587,9 @@ function showAnswer({ hit, potted, end }) {
   $('inset').dataset.side = layout.cutSide === RIGHT ? 'left' : 'right';
   $('retry').hidden = state.mode === 'course'; // 训练里重打由主按钮负责
   $('next').textContent = '下一题';
-  if (state.mode === 'course') {
-    if (STAGES[state.run.stage].read) {
-      scene.showContact(layout);
-      scene.showDouble(true);
-    } else scene.showRuler(layout, state.angle);
+  $('slow').hidden = !hit;
+  if (state.mode === 'course')
     [$('result-detail').textContent, $('next').textContent] = finishCourseBall(potted);
-  }
   setPhase('result');
 }
 
@@ -673,6 +730,7 @@ for (const [index, stage] of STAGES.entries()) {
   button.addEventListener('click', () => startStage(index));
   $('stages').append(button);
 }
+$('slow').addEventListener('click', slowReplay);
 $('retry').addEventListener('click', () => startQuestion(state.layout, true));
 $('coach-action').addEventListener('click', () => state.coachThen?.());
 $('mark').addEventListener('click', answerContact);
@@ -695,7 +753,26 @@ attachDrag(canvas, (dx) => {
 });
 lockPage();
 reliableTaps();
-document.addEventListener('visibilitychange', checkInterruption);
+
+function showMuted() {
+  for (const button of document.querySelectorAll('.mute')) {
+    button.dataset.muted = String(sound.muted);
+    button.setAttribute('aria-label', sound.muted ? '打开声音' : '静音');
+  }
+}
+for (const button of document.querySelectorAll('.mute')) button.addEventListener('click', () => {
+  sound.setMuted(!sound.muted);
+  sound.wake();
+  showMuted();
+});
+showMuted();
+// 浏览器只在用户点按时允许出声，不同浏览器认的事件不同，都试一次。
+for (const type of ['pointerup', 'touchend', 'click', 'keydown'])
+  document.addEventListener(type, () => sound.wake(), { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => {
+  checkInterruption();
+  if (!document.hidden && state.phase !== 'menu') sound.wake();
+});
 canvas.addEventListener('webglcontextrestored', draw);
 new ResizeObserver(resize).observe(canvas);
 

@@ -29,7 +29,15 @@ export const CONFIG = {
   questionsPerReport: 10, // 练习每几题出一次小结
 
   // 击球动画。速度：毫米/秒；时间：秒。
-  motion: { cueSpeed: 1500, minObjectSpeed: 500, maxLegTime: 1.5, dropTime: 0.15, pause: 0.35 },
+  // backTime、strikeTime：球杆后拉和击出的时间。cueSlide：母球碰撞后最多沿切线滑多少毫米。
+  motion: {
+    backTime: 0.3, strikeTime: 0.08,
+    cueSpeed: 1500, minObjectSpeed: 500, maxLegTime: 1.4, dropTime: 0.15, cueSlide: 300, pause: 0.35,
+  },
+  // 球杆。rest、pull、follow：瞄准时、后拉到底、打完时，杆头离母球多少毫米。
+  stick: { length: 1450, liftDeg: 4, rest: 12, pull: 120, follow: 40 },
+  // 慢放。speed：几倍速；before、after：碰撞前后各放多少秒（原速）；hold：碰到时停几秒。
+  replay: { speed: 0.25, before: 0.2, after: 0.3, hold: 0.5 },
 
   startErrorDeg: { min: 2, max: 5 },
   trialsPerSet: 10,
@@ -49,6 +57,9 @@ export const CONFIG = {
   topView: { top: true, height: 1500, span: 500, ahead: 65 },
   // 走到红球后面，正对袋口。behind 是离红球的水平距离。
   behindView: { behind: 600, hfovDeg: 24, height: 230 },
+
+  // 慢放镜头：在瞄准线上、假想球旁边，从斜上方看。back 和 lookAhead 从离假想球最近的一点算。
+  replayView: { nearGhost: true, hfovDeg: 36, back: 300, height: 420, lookAhead: 10 },
 
   // 手指向右拖，瞄准方向向右转。
   dragDegPerPx: { coarse: 0.1, fine: 0.005 },

@@ -79,6 +79,59 @@ export function createScene(canvas, config) {
   const ghost = ball(COLORS.ghost);
   Object.assign(ghost.material, { transparent: true, opacity: 0.4, depthWrite: false });
 
+  // 影子：球正下方一块柔和的圆。用图片比实时阴影省电，也没有锯齿。
+  const shadowPicture = document.createElement('canvas');
+  shadowPicture.width = shadowPicture.height = 128;
+  const brush = shadowPicture.getContext('2d');
+  const fade = brush.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [at, alpha] of [[0, 0.75], [0.35, 0.6], [0.65, 0.22], [1, 0]]) fade.addColorStop(at, `rgba(0,0,0,${alpha})`);
+  brush.fillStyle = fade;
+  brush.fillRect(0, 0, 128, 128);
+  const shadowTexture = new THREE.CanvasTexture(shadowPicture);
+  const shadow = () => {
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2 * r, 3.2 * r),
+      new THREE.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false }),
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    scene.add(mesh);
+    return mesh;
+  };
+  const cueShadow = shadow(), objectShadow = shadow();
+  /** 放球和它的影子。drop 从 0 到 1：沉入袋中，影子消失。 */
+  const place = (mesh, shade, p, drop = 0) => {
+    mesh.position.copy(toWorld(p, r * (1 - 2 * drop)));
+    shade.position.copy(toWorld(p, 0.4));
+    shade.material.opacity = 1 - drop;
+  };
+
+  // 球杆：杆头在原点，杆身朝 +x，末端略抬高。
+  const stick = new THREE.Group();
+  const shaft = new THREE.Group();
+  shaft.rotation.z = config.stick.liftDeg * Math.PI / 180;
+  stick.add(shaft);
+  const TIP = 6, BUTT = 14.5; // 半径
+  const radiusAt = (x) => TIP + (BUTT - TIP) * x / config.stick.length;
+  for (const [from, to, color] of [
+    [0, 8, 0x3f6f9c], [8, 30, 0xf3efe4], [30, 800, 0xd9b36c], [800, config.stick.length, 0x4a2a1a],
+  ]) {
+    const part = new THREE.Mesh(
+      new THREE.CylinderGeometry(radiusAt(from), radiusAt(to), to - from, 32),
+      new THREE.MeshLambertMaterial({ color }),
+    );
+    part.rotation.z = Math.PI / 2; // 圆柱的上端转到 -x，也就是杆头那边
+    part.position.x = (from + to) / 2;
+    shaft.add(part);
+  }
+  scene.add(stick);
+  const placeStick = ({ cue: c }, aim, gap) => {
+    stick.visible = gap !== null;
+    if (gap === null) return;
+    const back = r + gap;
+    stick.position.copy(toWorld({ x: c.x - back * Math.cos(aim), y: c.y - back * Math.sin(aim) }, r));
+    stick.rotation.y = aim + Math.PI;
+  };
+
   // 练习答案：你的碰撞位置。
   const yours = ball(COLORS.yours);
   Object.assign(yours.material, { transparent: true, opacity: 0.45, depthWrite: false });
@@ -270,8 +323,8 @@ export function createScene(canvas, config) {
 
   return {
     setLayout(layout) {
-      cue.position.copy(toWorld(layout.cue, r));
-      object.position.copy(toWorld(layout.object, r));
+      place(cue, cueShadow, layout.cue);
+      place(object, objectShadow, layout.object);
       ghost.position.copy(toWorld(layout.ghost, r));
       mark.position.copy(ghost.position);
     },
@@ -363,8 +416,8 @@ export function createScene(canvas, config) {
 
     /** 动画中的球。drop 从 0 到 1：目标球沉入袋中。 */
     setBalls(position) {
-      cue.position.copy(toWorld(position.cue, r));
-      object.position.copy(toWorld(position.object, r * (1 - 2 * position.drop)));
+      place(cue, cueShadow, position.cue);
+      place(object, objectShadow, position.object, position.drop);
     },
 
     setView(next) { view = next; },
@@ -379,8 +432,9 @@ export function createScene(canvas, config) {
 
     bufferSize: () => `${canvas.width}×${canvas.height}`,
 
-    /** inset：俯视放大图的位置（CSS 像素），null 表示不画。sight：是否画瞄准线。 */
-    render(layout, aimAngle, { inset = null, sight: showSight = true } = {}) {
+    /** inset：俯视放大图的位置（CSS 像素），null 表示不画。sight：是否画瞄准线。gap：球杆离母球多远，null 表示不画。 */
+    render(layout, aimAngle, { inset = null, sight: showSight = true, gap = null } = {}) {
+      placeStick(layout, aimAngle, gap);
       const pose = cameraPose(view, layout, aimAngle, camera.aspect, config);
       camera.position.copy(toWorld(pose.position, pose.position.z));
       camera.up.copy(toWorld(pose.up, pose.up.z));

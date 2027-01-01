@@ -7,7 +7,7 @@ const UP = { x: 0, y: 0, z: 1 };
 
 /**
  * view 有四种：
- * - 普通：在母球后方，朝瞄准方向看。
+ * - 普通：在母球后方，朝瞄准方向看。nearGhost 为真时移到假想球旁边（慢放用）。
  * - top：假想球正上方，瞄准方向朝上。
  * - behind：红球后方，正对袋口。
  * - { from, to, k }：两个镜头之间；around 为真时绕着红球走，不从球上穿过。
@@ -41,7 +41,9 @@ export function cameraPose(view, layout, aim, aspect, config) {
     const toPocket = Math.atan2(pocket.y - object.y, pocket.x - object.x);
     return { position: ray(object, toPocket, -view.behind, view.height), target: { ...object, z: r }, up: UP, fov };
   }
+  // 始终在瞄准线上，画面正中的黄线才准。nearGhost：从瞄准线上离假想球最近的一点算起。
+  const start = view.nearGhost ? (ghost.x - cue.x) * Math.cos(aim) + (ghost.y - cue.y) * Math.sin(aim) : 0;
   return {
-    position: ray(cue, aim, -view.back, view.height), target: ray(cue, aim, view.lookAhead, r), up: UP, fov,
+    position: ray(cue, aim, start - view.back, view.height), target: ray(cue, aim, start + view.lookAhead, r), up: UP, fov,
   };
 }

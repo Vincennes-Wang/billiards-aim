@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '../src/config.js';
+import { SOUNDS } from '../src/sound.js';
 import { DEG, LEFT, RIGHT, dist, randomLayout } from '../src/geometry.js';
 import { STAGES, contactOffset, courseLayout, drawAngle, startAim } from '../src/course.js';
 
@@ -43,7 +44,7 @@ const scale = part.sharp ? 3 : 1; // 精度测试用手机的 3 倍像素，其�
 const profile = await mkdtemp(join(tmpdir(), 'billiards-chrome-'));
 const chrome = spawn(CHROME, [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-  '--no-first-run', '--enable-unsafe-swiftshader', 'about:blank',
+  '--no-first-run', '--enable-unsafe-swiftshader', '--mute-audio', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 process.on('exit', () => chrome.kill()); // 某一部分失败时，其余 Chrome 也要关掉
 
@@ -170,13 +171,14 @@ try {
 }
 }
 
-const precision = (key) => async ({ run, viewport, tap, drag, shot, text, phase, deviation, near }) => {
+const precision = (key) => async ({ pixels, run, viewport, tap, drag, shot, text, phase, deviation, near }) => {
   // 固定随机数：右切，初始瞄准偏左 3.8°。加载后再改，避免影响 Three.js 初始化。
   await run('Math.random = () => 0.6; 0');
   const start = -1000 * Math.sin(3.8 * Math.PI / 180);
 
   await tap(`[data-view=${key}]`);
   assert.equal(await phase(), 'aiming');
+  assert.equal(await stickSeen({ pixels }), false, '精度测试不画球杆');
   await shot(`${key}-1-start`);
   await tap('#confirm');
   near(await deviation(), start, 0.01, `${key} 初始偏差`);
@@ -518,6 +520,9 @@ const courseMixed = async (page) => {
 const hasColor = (page, [x, y, width, height], [R, G, B]) => page.pixels({ x, y, width, height },
   `Math.abs(r - ${R}) < 12 && Math.abs(g - ${G}) < 12 && Math.abs(b - ${B}) < 12`);
 
+/** 画面下方有没有木色的球杆。取黄线右边一点，避开黄线的边缘。 */
+const stickSeen = (page) => page.pixels({ x: 424, y: 376, width: 3, height: 12 }, 'r > 150 && r - b > 60 && g > 100 && g < r - 10');
+
 /** 第 7 关示范：走位、距离加倍、远近对比，中途退出。 */
 const contactDemo = async (page) => {
   const { run, viewport, tap, shot, sight, text, phase } = page;
@@ -601,6 +606,7 @@ const contactMarks = async (page) => {
       const angle = deal();
       const truth = contactOffset(courseLayout(angle, side, CONFIG, () => 0.6));
       if (right === 0) assert.equal(await sight(), false);
+      if (right === 0) assert.equal(await stickSeen(page), false, '标接触点时不画球杆');
       if (step === 2 && right === 0) { // 走过去再回来，标记从中间开始
         await tap('#coach-action');
         await next('走回去');
@@ -746,6 +752,74 @@ const level = (key) => async (page) => {
   }
 };
 
+/** 手感：影子、球杆、声音、静音、慢放。 */
+const feel = async (page) => {
+  const { run, viewport, tap, drag, shot, text, phase } = page;
+  // 记下页面放了哪些声音：每种声音长度不同。
+  await run(`window.played = []; const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...a) { played.push(+this.buffer.duration.toFixed(3)); return start.apply(this, a); };
+    Math.random = () => 0.6; 0`);
+  const heard = async () => {
+    const list = await run('played.splice(0)');
+    return list.map((d) => Object.keys(SOUNDS).find((k) => Math.abs(SOUNDS[k] - d) < 0.002));
+  };
+  const l = randomLayout(CONFIG.levels.easy, CONFIG, () => 0.6);
+  const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
+  const px = (mm) => (first - l.aimAngle + Math.asin(mm * l.cutSide / dist(l.cue, l.ghost))) / DEG / CONFIG.dragDegPerPx.coarse;
+
+  await tap('[data-level=easy]');
+  await shot('feel-1-aim');
+  assert.equal(await stickSeen(page), true, '瞄准时应有球杆');
+  assert.equal(await page.pixels({ x: 408, y: 223, width: 28, height: 6 }, 'g < 70 && g > r + 10'), true, '红球下面应有影子');
+  await drag(px(0));
+  await tap('#confirm');
+  await waitResult(page);
+  assert.deepEqual((await heard()).filter((k) => k !== 'cushion'), ['strike', 'hit', 'drop'], '进球的声音');
+
+  await tap('#retry');
+  await drag(px(8));
+  await tap('#confirm');
+  await waitResult(page);
+  const miss = await heard();
+  assert.ok(miss.includes('hit') && miss.includes('cushion') && !miss.includes('drop'), `没进的声音：${miss}`);
+  const before = [await text('#result-deviation'), await text('#result-detail')];
+  await shot('feel-2-result');
+  await tap('#slow');
+  assert.equal(await phase(), 'replay');
+  await sleep(950);
+  await shot('feel-3-replay');
+  await waitResult(page);
+  assert.deepEqual([await text('#result-deviation'), await text('#result-detail')], before, '慢放不改结果');
+  assert.deepEqual(await heard(), [], '慢放不出声');
+  await shot('feel-4-after');
+
+  await tap('#retry'); // 完全打空：没有碰撞可以慢放
+  await drag(-l.cutSide * 200);
+  await tap('#confirm');
+  await waitResult(page);
+  assert.equal(await run('slow.hidden'), true);
+  assert.deepEqual((await heard()).filter((k) => k !== 'cushion'), ['strike']);
+
+  await tap('#next');
+  assert.equal(await text('#progress'), '入门 · 第 2 题 · 已进 1', '慢放不计数');
+  await tap('#top .mute');
+  assert.equal(await stored(page), '{"billiards-aim.muted":"1"}');
+  await drag(px(0));
+  await tap('#confirm');
+  await waitResult(page);
+  assert.deepEqual(await heard(), [], '静音后不应出声');
+  await viewport(568, 320);
+  await shot('feel-5-small');
+  await tap('#next');
+  await tap('#exit');
+  await shot('feel-6-small-menu');
+  await run('document.body.dataset.old = 1; location.reload(); 0');
+  for (let i = 0; i < 100 && !(await run(`document.body?.dataset.phase === 'menu' && !document.body.dataset.old`)); i++) await sleep(100);
+  assert.equal(await run(`document.querySelector('#menu .mute').getAttribute('aria-label')`), '打开声音', '静音应记住');
+  await tap('#menu .mute');
+  assert.equal(await stored(page), '{}');
+};
+
 /** 手指按下后滑动一点再抬起：没离开按钮就算点中一次，离开按钮不算。 */
 const sloppyTaps = async ({ run, touch, tap, text, phase }) => {
   const slide = async (selector, dx, dy = 0) => {
@@ -800,7 +874,7 @@ try {
   const still = (part) => Object.assign((page) => part(page), { still: true, label: part.name || '其他' }); // 不播动画，更快
   // 耗时长的排前面；同时最多 6 个 Chrome，再多会争抢 CPU，反而更慢。
   const queue = [
-    courseMiss, angleIntro, courseFirst, practice, contactDemo, sloppyTaps, pageLock,
+    courseMiss, feel, angleIntro, courseFirst, practice, contactDemo, sloppyTaps, pageLock,
     sharp(precision('stand')), sharp(precision('low')), still(smallScreen), still(courseMixed), still(contactMarks),
     still(hints), still(report), still(level('medium')), still(level('hard')),
   ].filter((part) => !process.env.ONLY || (part.label ?? part.name) === process.env.ONLY);
