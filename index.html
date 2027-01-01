@@ -9,19 +9,20 @@
 <script type="importmap">
 {
   "imports": {
-    "./src/config.js": "./src/config.js?v=ed0c9ec022",
-    "./src/geometry.js": "./src/geometry.js?v=d061eb3c8c",
+    "./src/config.js": "./src/config.js?v=1de6102d11",
+    "./src/geometry.js": "./src/geometry.js?v=d1cb75fa82",
     "./src/input.js": "./src/input.js?v=821f28444d",
-    "./src/main.js": "./src/main.js?v=fc33e00976",
+    "./src/lesson.js": "./src/lesson.js?v=42bd46133b",
+    "./src/main.js": "./src/main.js?v=2054225890",
     "./src/motion.js": "./src/motion.js?v=faf0c7aa09",
-    "./src/scene.js": "./src/scene.js?v=08c1c27f16",
+    "./src/scene.js": "./src/scene.js?v=adc12011ef",
     "./src/session.js": "./src/session.js?v=ef799803e5",
     "./vendor/three/three.core.js": "./vendor/three/three.core.js?v=d1b3990884",
     "./vendor/three/three.module.js": "./vendor/three/three.module.js?v=39285d39d3"
   }
 }
 </script>
-<link rel="stylesheet" href="style.css?v=d2166d2430">
+<link rel="stylesheet" href="style.css?v=56169f2cd3">
 <script>
   // 手机上看不到控制台：出错时直接显示在页面上，方便截图。
   addEventListener('error', function (e) {
@@ -36,7 +37,15 @@
 <canvas id="stage"></canvas>
 
 <p id="progress"></p>
-<button id="exit">退出</button>
+<div id="top">
+  <div id="coach" aria-live="polite">
+    <strong id="coach-title"></strong>
+    <span id="coach-text"></span>
+    <button id="coach-action" class="primary"></button>
+  </div>
+  <button id="hint">提示</button>
+  <button id="exit">退出</button>
+</div>
 
 <div id="inset"><p><span class="white">白</span> 正确位置　<span class="yours">橙</span> 你的位置</p></div>
 
@@ -56,6 +65,7 @@
 <section id="menu" class="panel scroll">
   <h1>台球瞄准练习</h1>
   <p>自己判断瞄哪里，确认后看答案。按理想碰撞计算，未计球之间的摩擦。</p>
+  <button id="lesson">第一次玩？先学四步</button>
   <div id="levels"></div>
   <h2>精度测试</h2>
   <p>拖动屏幕，让黄线对准半透明假想球的中心标记。每组 <span id="intro-count"></span> 次，偏差不超过 <span id="intro-tolerance"></span> 毫米为合格。</p>
@@ -90,6 +100,6 @@
 <div id="rotate"><p>请把手机横过来</p></div>
 <p id="error" hidden></p>
 
-<script type="module" src="src/main.js?v=fc33e00976"></script>
+<script type="module" src="src/main.js?v=2054225890"></script>
 </body>
 </html>

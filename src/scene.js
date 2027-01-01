@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.module.js';
-import { verticalFov } from './geometry.js';
+import { potLine, verticalFov } from './geometry.js';
 
 // 几何模块的 (x, y) 对应 Three.js 的 (x, 高度, -y)，左右方向保持不变。
 const toWorld = (p, height = 0) => new THREE.Vector3(p.x, height, -p.y);
@@ -114,6 +114,7 @@ export function createScene(canvas, config) {
       mesh.rotation.y = Math.atan2(to.y - from.y, to.x - from.x);
     };
   };
+  const guide = path(0x9fe8ff, r); // 画在球心高度，看起来才会穿过两个球心
   const correctPath = path(0xffffff, 0.8);
   const yourPath = path(COLORS.yours, 1.2);
 
@@ -156,8 +157,14 @@ export function createScene(canvas, config) {
       mark.position.copy(ghost.position);
     },
 
-    /** 练习瞄准时藏起假想球。 */
     showGhost(visible) { ghost.visible = mark.visible = visible; },
+
+    /** 提示：0 没有，1 进球线，2 进球线和假想球。 */
+    showHint(level, layout) {
+      const line = level > 0 ? potLine(layout, config) : null;
+      guide(line?.from, line?.to);
+      ghost.visible = mark.visible = level > 1;
+    },
 
     /** 练习答案。null 表示清除；contact 为 null 表示没碰到目标球。 */
     showAnswer(answer) {
@@ -189,8 +196,8 @@ export function createScene(canvas, config) {
 
     bufferSize: () => `${canvas.width}×${canvas.height}`,
 
-    /** inset：俯视放大图的位置（CSS 像素），null 表示不画。 */
-    render(layout, aimAngle, inset = null) {
+    /** inset：俯视放大图的位置（CSS 像素），null 表示不画。sight：是否画瞄准线。 */
+    render(layout, aimAngle, { inset = null, sight: showSight = true } = {}) {
       const at = (d) => ({
         x: layout.cue.x + d * Math.cos(aimAngle),
         y: layout.cue.y + d * Math.sin(aimAngle),
@@ -208,11 +215,13 @@ export function createScene(canvas, config) {
       renderer.render(scene, camera);
 
       // 瞄准线：直接在画布正中填 2 个物理像素宽的竖条。
-      renderer.setScissorTest(true);
-      renderer.setScissor(canvas.width / 2 - 1, 0, 2, canvas.height);
-      renderer.setClearColor(sight);
-      renderer.clear();
-      renderer.setScissorTest(false);
+      if (showSight) {
+        renderer.setScissorTest(true);
+        renderer.setScissor(canvas.width / 2 - 1, 0, 2, canvas.height);
+        renderer.setClearColor(sight);
+        renderer.clear();
+        renderer.setScissorTest(false);
+      }
 
       if (inset) {
         const k = canvas.width / canvas.clientWidth;

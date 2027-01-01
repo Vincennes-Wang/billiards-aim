@@ -72,7 +72,19 @@ textarea {
 #result[data-pass="true"] #result-deviation { color: #7be0a3; }
 #result[data-pass="false"] #result-deviation { color: #ff9b85; }
 
-#exit { position: absolute; top: max(8px, env(safe-area-inset-top)); right: var(--r); }
+#top {
+  position: absolute; top: max(8px, env(safe-area-inset-top)); left: var(--l); right: var(--r);
+  display: flex; justify-content: flex-end; align-items: flex-start; gap: 6px; pointer-events: none;
+}
+#top button { pointer-events: auto; }
+#top button:disabled { opacity: .45; }
+#coach {
+  flex: 1; display: flex; align-items: center; gap: 10px; min-height: 48px;
+  padding: 0 0 0 14px; border-radius: 10px; background: var(--panel); font-size: 15px; line-height: 1.3;
+}
+#coach-text { flex: 1; padding: 4px 8px 4px 0; }
+#coach-title { color: var(--accent); }
+#lesson { width: 100%; margin-top: 12px; }
 /* 俯视放大图：画面由 WebGL 画在这个框的位置，这里只有边框和图例。 */
 #inset {
   position: absolute; top: 10px; bottom: calc(var(--b) + 78px); width: 36%;
@@ -84,10 +96,13 @@ textarea {
 #inset .white { color: #fff; font-weight: 700; }
 #inset .yours { color: #ffb000; font-weight: 700; }
 
-[data-mode="test"] #view, [data-mode="test"] #retry { display: none; }
-#menu, #summary, #result, #controls, #progress, #exit, #inset { visibility: hidden; }
-[data-mode="practice"][data-phase="aiming"] #exit,
-[data-mode="practice"][data-phase="result"] #inset { visibility: visible; }
+[data-mode="test"] #view, [data-mode="test"] #retry,
+[data-mode="lesson"] #hint, [data-mode="lesson"] #progress,
+body:not([data-mode="lesson"]) #coach, body:not([data-phase="teach"]) #coach-action { display: none; }
+#menu, #summary, #result, #controls, #progress, #top, #inset { visibility: hidden; }
+[data-mode="practice"][data-phase="aiming"] #top,
+[data-mode="lesson"][data-phase="teach"] #top, [data-mode="lesson"][data-phase="aiming"] #top,
+[data-mode="practice"][data-phase="result"] #inset, [data-mode="lesson"][data-phase="result"] #inset { visibility: visible; }
 [data-mode="practice"][data-phase="result"] #progress { display: none; }
 [data-phase="menu"] #menu, [data-phase="summary"] #summary, [data-phase="result"] #result,
 [data-phase="aiming"] #controls, [data-phase="aiming"] #progress,

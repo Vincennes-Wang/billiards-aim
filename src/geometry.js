@@ -21,6 +21,11 @@ export function cuePosition({ ghost, object, cutAngle, cutSide, distance }) {
   return move(ghost, aimAngle, -distance);
 }
 
+/** 进球线：从袋口穿过目标球和假想球的中心，再向后延长两个球径。 */
+export function potLine({ pocket, object, ghost }, config) {
+  return { from: pocket, to: move(ghost, angleFromTo(pocket, object), 2 * config.ballDiameter) };
+}
+
 const cornerAxis = (corner) => (corner === LEFT ? 45 : -45) * DEG; // 袋口指向台内的方向
 
 /** 角袋袋口中心。袋口线与 45° 轴线垂直，宽 w 时离台角 w/2。LEFT、RIGHT 各指一个角袋。 */

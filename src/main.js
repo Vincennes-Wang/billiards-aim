@@ -4,6 +4,7 @@ import {
   randomLayout, layoutTolerance, hitThickness,
 } from './geometry.js';
 import { planShot, pocketInView } from './motion.js';
+import { LESSON, lessonLayout } from './lesson.js';
 import { createScene } from './scene.js';
 import { attachDrag, lockPage } from './input.js';
 import { summarize, formatDeviation, isPass, resultText } from './session.js';
@@ -13,21 +14,26 @@ const canvas = $('stage');
 const scene = createScene(canvas, CONFIG);
 const tolerance = aimTolerance(CONFIG);
 
-// phase：menu 菜单 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果 / summary 整组结果
-// mode：practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
+// phase：menu 菜单 / teach 课程讲解 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果 / summary 整组结果
+// mode：lesson 入门课 / practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
 const state = {
   phase: 'menu', mode: 'test', viewKey: 'low', speed: 'coarse',
   layout: makeLayout(RIGHT, CONFIG), aim: 0, startedAt: 0, trials: [], voided: false,
   // 练习：本次第几题、进了几题。只算每题的第一次，只留在内存里。
   levelKey: 'easy', question: 0, potted: 0, retrying: false,
+  hint: 0, // 本题用到的提示：0 没有，1 进球线，2 假想球
+  step: 0, // 入门课第几步（从 0 数）
 };
 state.aim = state.layout.aimAngle;
 
 const isPortrait = () => window.innerHeight > window.innerWidth;
 
 function render() {
-  const answered = state.mode === 'practice' && state.phase === 'result';
-  scene.render(state.layout, state.aim, answered ? $('inset').getBoundingClientRect() : null);
+  const answered = state.mode !== 'test' && state.phase === 'result';
+  scene.render(state.layout, state.aim, {
+    inset: answered ? $('inset').getBoundingClientRect() : null,
+    sight: state.phase !== 'teach', // 讲进球线时不画瞄准线，免得混淆
+  });
 }
 
 let queued = false;
@@ -63,27 +69,76 @@ function setView(viewKey) {
   draw();
 }
 
+function setHint(level) {
+  state.hint = level;
+  scene.showHint(level, state.layout);
+  $('hint').textContent = level === 0 ? '提示' : '再提示';
+  $('hint').disabled = level === 2;
+  draw();
+}
+
+/** 摆好球，从瞄准目标球中心开始，不提示答案在哪边附近。 */
+function placeBalls(layout, hint = 0) {
+  setView(state.viewKey); // 看答案时可能临时换过视角
+  state.layout = layout;
+  state.aim = Math.atan2(layout.object.y - layout.cue.y, layout.object.x - layout.cue.x);
+  scene.setLayout(layout);
+  scene.showAnswer(null);
+  setHint(hint);
+  setSpeed('coarse');
+}
+
+// ---- 入门课 ----
+
+function startStep(index) {
+  const step = LESSON[index];
+  Object.assign(state, { step: index, viewKey: step.view });
+  // 第 2 步开始时保留第 1 步画出的进球线。
+  const shown = step.action ? step.hint - 1 : step.hint;
+  placeBalls(index < 3 ? lessonLayout(CONFIG) : randomLayout(CONFIG.levels.easy, CONFIG), shown);
+  if (step.action) scene.setView(CONFIG.teachView);
+  $('coach-title').textContent = `${index + 1}/${LESSON.length}`;
+  $('coach-text').textContent = step.ask;
+  $('coach-action').textContent = step.action ?? '';
+  setPhase(step.action ? 'teach' : 'aiming');
+}
+
+function coachAction() {
+  const step = LESSON[state.step];
+  if (state.hint < step.hint) {
+    setHint(step.hint);
+    $('coach-text').textContent = step.done;
+    $('coach-action').textContent = '下一步';
+  } else startStep(state.step + 1);
+}
+
+function retryStep() {
+  placeBalls(state.layout, LESSON[state.step].hint);
+  setPhase('aiming');
+}
+
+function lessonNext() {
+  const last = state.step === LESSON.length - 1;
+  if ($('result').dataset.pass !== 'true') {
+    if (last) startStep(state.step); // 换一个球局
+    else retryStep();
+  } else if (last) startPractice('easy');
+  else startStep(state.step + 1);
+}
+
 // ---- 判断练习 ----
 
 function startQuestion(layout, retrying = false) {
   state.retrying = retrying;
   if (!retrying) state.question += 1;
+  placeBalls(layout);
   showScore();
-  setView(state.viewKey); // 看答案时可能临时换过视角
-  state.layout = layout;
-  // 从瞄准目标球中心开始，不提示答案在哪边附近。
-  state.aim = Math.atan2(layout.object.y - layout.cue.y, layout.object.x - layout.cue.x);
-  scene.setLayout(layout);
-  scene.showGhost(false);
-  scene.showAnswer(null);
-  setSpeed('coarse');
   setPhase('aiming');
-  draw();
 }
 
 function showScore() {
   $('progress').textContent = `${CONFIG.levels[state.levelKey].label} · 第 ${state.question} 题 · `
-    + (state.retrying ? '再试，不计数' : `已进 ${state.potted}`);
+    + (state.retrying ? '再试，不计数' : state.hint ? '用了提示，不计数' : `已进 ${state.potted}`);
 }
 
 const nextQuestion = () => startQuestion(randomLayout(CONFIG.levels[state.levelKey], CONFIG));
@@ -96,7 +151,7 @@ function startPractice(levelKey) {
 
 function shoot() {
   const shot = planShot(state.layout, state.aim, CONFIG);
-  if (shot.potted && !state.retrying) state.potted += 1;
+  if (shot.potted && !state.retrying && !state.hint) state.potted += 1;
   // 俯身看不到袋口时，改用站立视角看结果。
   if (!pocketInView(state.layout, state.aim, CONFIG.views[state.viewKey]))
     scene.setView(CONFIG.views.stand);
@@ -125,20 +180,31 @@ function showAnswer({ hit, potted, end }) {
   const deviation = aimDeviation(layout.cue, layout.ghost, state.aim);
   const allowed = layoutTolerance(layout, CONFIG).toFixed(1);
 
+  scene.showHint(0);
   scene.showGhost(true);
   scene.showAnswer({ object: layout.object, pocket: layout.pocket, contact: hit?.contact, end });
 
   const size = Math.abs(deviation).toFixed(1);
   const how = size === '0.0' ? '正中' : `${THICKNESS[hitThickness(layout, deviation)]} ${size} 毫米`;
   $('result-deviation').textContent = potted ? '进了' : hit ? '没进' : '没碰到目标球';
-  $('result-detail').textContent =
-    `${how} · 允许 ±${allowed} · 切角 ${Math.round(layout.cutAngle / DEG)}°`;
+  $('result-detail').textContent = state.mode === 'lesson' ? lessonFeedback(potted, deviation)
+    : `${how} · 允许 ±${allowed} · 切角 ${Math.round(layout.cutAngle / DEG)}°`;
   $('result').dataset.pass = String(potted);
   // 目标球往右走时，放大图放左边，不挡路线。
   $('inset').dataset.side = layout.cutSide === RIGHT ? 'left' : 'right';
-  $('next').textContent = '下一题';
+  // 课程里“再试一次”只在最后一步没进时出现，其余情况主按钮已经够用。
+  $('retry').hidden = state.mode === 'lesson' && (potted || state.step < LESSON.length - 1);
+  $('next').textContent = state.mode === 'practice' ? '下一题'
+    : state.step < LESSON.length - 1 ? (potted ? '下一步' : '再试一次')
+      : potted ? '去练习' : '换一球';
   setPhase('result');
   draw();
+}
+
+/** 课程里不用术语和数字，只说下一次怎么改。 */
+function lessonFeedback(potted, deviation) {
+  if (potted) return state.step < LESSON.length - 1 ? '对准假想球中心，红球就沿进球线走。' : '你会找瞄准点了。';
+  return `黄线太偏${deviation > 0 ? '右' : '左'}了，往${deviation > 0 ? '左' : '右'}一点。`;
 }
 
 // ---- 精度测试 ----
@@ -148,6 +214,7 @@ function startTrial() {
   state.layout = makeLayout(Math.random() < 0.5 ? LEFT : RIGHT, CONFIG);
   state.aim = initialAim(state.layout.aimAngle, CONFIG);
   scene.setLayout(state.layout);
+  scene.showHint(0);
   scene.showGhost(true);
   scene.showAnswer(null);
   setSpeed('coarse');
@@ -173,7 +240,7 @@ function rotateAim(degreesToRight) {
 
 function confirmAim() {
   if (state.phase !== 'aiming' || state.voided) return;
-  if (state.mode === 'practice') {
+  if (state.mode !== 'test') {
     shoot();
     return;
   }
@@ -255,6 +322,7 @@ $('nudge-right').addEventListener('click', () => rotateAim(CONFIG.nudgeDeg));
 $('confirm').addEventListener('click', confirmAim);
 $('next').addEventListener('click', () => {
   if (state.mode === 'practice') nextQuestion();
+  else if (state.mode === 'lesson') lessonNext();
   else if (state.trials.length < CONFIG.trialsPerSet) startTrial();
   else showSummary();
 });
@@ -266,7 +334,19 @@ for (const [key, level] of Object.entries(CONFIG.levels)) {
   button.addEventListener('click', () => startPractice(key));
   $('levels').append(button);
 }
-$('retry').addEventListener('click', () => startQuestion(state.layout, true));
+$('retry').addEventListener('click', () => {
+  if (state.mode === 'lesson') retryStep();
+  else startQuestion(state.layout, true);
+});
+$('lesson').addEventListener('click', () => {
+  setMode('lesson');
+  startStep(0);
+});
+$('coach-action').addEventListener('click', coachAction);
+$('hint').addEventListener('click', () => {
+  setHint(Math.min(state.hint + 1, 2));
+  showScore();
+});
 $('view').addEventListener('click', () => setView(state.viewKey === 'stand' ? 'low' : 'stand'));
 $('exit').addEventListener('click', () => setPhase('menu'));
 $('copy').addEventListener('click', copyResult);
@@ -281,6 +361,8 @@ canvas.addEventListener('webglcontextrestored', draw);
 new ResizeObserver(resize).observe(canvas);
 
 scene.setLayout(state.layout);
+scene.showHint(0);
+scene.showGhost(true);
 scene.showAnswer(null);
 setView(state.viewKey);
 resize();

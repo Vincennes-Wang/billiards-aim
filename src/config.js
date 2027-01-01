@@ -31,6 +31,9 @@ export const CONFIG = {
     low: { label: '俯身 24°', shortLabel: '俯身', hfovDeg: 24, back: 700, height: 150, lookAhead: 285 },
   },
 
+  // 入门课前两步的讲解镜头：从高处靠近看目标球和袋口。
+  teachView: { hfovDeg: 32, back: 300, height: 900, lookAhead: 880 },
+
   // 手指向右拖，瞄准方向向右转。
   dragDegPerPx: { coarse: 0.1, fine: 0.005 },
   nudgeDeg: 0.005,
