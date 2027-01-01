@@ -370,6 +370,43 @@ const lesson = async (page) => {
   await shot('lesson-small-3');
 };
 
+/** 每 10 题小结：前 2 题用提示，再进 2 球，其余打厚。 */
+const report = async (page) => {
+  const { run, viewport, tap, drag, shot, text, phase } = page;
+  await run('Math.random = () => 0.6; 0');
+  const l = randomLayout(CONFIG.levels.easy, CONFIG, () => 0.6);
+  const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
+  const px = (mm) => (first - l.aimAngle + Math.asin(mm / dist(l.cue, l.ghost))) / DEG / CONFIG.dragDegPerPx.coarse;
+  await tap('[data-level=easy]');
+  for (let i = 1; i <= 10; i++) {
+    if (i <= 2) await tap('#hint');
+    await drag(px(i <= 4 ? 0 : 6 * l.cutSide)); // 右切时偏右 = 打厚
+    await tap('#confirm');
+    await waitResult(page);
+    if (i === 5) assert.match(await text('#result-detail'), /^打厚了 6\.0 毫米 · .* · 切角 18°，应打 3\/4 厚$/);
+    if (i < 10) { await tap('#next'); assert.equal(await phase(), 'aiming'); }
+  }
+  await shot('report-0-result');
+  await tap('#retry'); // 再试一次不影响小结
+  await drag(px(0));
+  await tap('#confirm');
+  await waitResult(page);
+  await tap('#next');
+  assert.equal(await phase(), 'report');
+  assert.equal(await text('#report-title'), '这 10 题，自己打进 2 球（2 题用了提示，不计）');
+  assert.equal(await text('#report-thick'), '6 次');
+  assert.equal(await text('#report-thin'), '0 次');
+  assert.equal(await text('#report-median'), '6.0 毫米');
+  assert.match(await text('#report-advice'), /多数打厚/);
+  await shot('report-1');
+  await viewport(568, 320);
+  assert.ok(await run(`(() => { const p = report.getBoundingClientRect(), b = document.getElementById('report-next').getBoundingClientRect();
+    return p.top >= 0 && b.bottom <= innerHeight; })()`), '小屏看不到“继续练习”');
+  await shot('report-2-small');
+  await tap('#report-next');
+  assert.equal(await text('#progress'), '入门 · 第 11 题 · 已进 2');
+};
+
 /** 每档难度用随机球局连做几题，不应报错。 */
 const level = (key) => async (page) => {
   const { run, tap, drag, shot, text } = page;
@@ -408,7 +445,7 @@ const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
 
 try {
   const counts = await Promise.all([
-    precision('stand'), precision('low'), practice, lesson, pageLock,
+    precision('stand'), precision('low'), practice, lesson, report, pageLock,
     level('medium'), level('hard'),
   ].map(inChrome));
   console.log(`浏览器检查通过：${url}`);

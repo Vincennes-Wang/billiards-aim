@@ -50,6 +50,7 @@ button.primary, button[aria-pressed="true"] { background: var(--accent); color: 
 .panel.scroll, .panel.scroll * { touch-action: pan-y; }
 h1 { font-size: 21px; line-height: 1.25; margin-bottom: 8px; }
 h2 { margin-top: 16px; font-size: 15px; color: var(--muted); }
+#report-advice { margin-top: 12px; }
 #levels, #views, .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 #levels button, #views button { flex: 1; }
 dl { display: flex; gap: 20px; }
@@ -99,12 +100,12 @@ textarea {
 [data-mode="test"] #view, [data-mode="test"] #retry,
 [data-mode="lesson"] #hint, [data-mode="lesson"] #progress,
 body:not([data-mode="lesson"]) #coach, body:not([data-phase="teach"]) #coach-action { display: none; }
-#menu, #summary, #result, #controls, #progress, #top, #inset { visibility: hidden; }
+#menu, #summary, #report, #result, #controls, #progress, #top, #inset { visibility: hidden; }
 [data-mode="practice"][data-phase="aiming"] #top,
 [data-mode="lesson"][data-phase="teach"] #top, [data-mode="lesson"][data-phase="aiming"] #top,
 [data-mode="practice"][data-phase="result"] #inset, [data-mode="lesson"][data-phase="result"] #inset { visibility: visible; }
 [data-mode="practice"][data-phase="result"] #progress { display: none; }
-[data-phase="menu"] #menu, [data-phase="summary"] #summary, [data-phase="result"] #result,
+[data-phase="menu"] #menu, [data-phase="summary"] #summary, [data-phase="report"] #report, [data-phase="result"] #result,
 [data-phase="aiming"] #controls, [data-phase="aiming"] #progress,
 [data-phase="rolling"] #progress, [data-phase="result"] #progress { visibility: visible; }
 

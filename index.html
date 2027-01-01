@@ -9,20 +9,20 @@
 <script type="importmap">
 {
   "imports": {
-    "./src/config.js": "./src/config.js?v=1de6102d11",
-    "./src/geometry.js": "./src/geometry.js?v=d1cb75fa82",
+    "./src/config.js": "./src/config.js?v=a30f23eafe",
+    "./src/geometry.js": "./src/geometry.js?v=462eea1fe1",
     "./src/input.js": "./src/input.js?v=821f28444d",
     "./src/lesson.js": "./src/lesson.js?v=42bd46133b",
-    "./src/main.js": "./src/main.js?v=2054225890",
+    "./src/main.js": "./src/main.js?v=13b083868c",
     "./src/motion.js": "./src/motion.js?v=faf0c7aa09",
     "./src/scene.js": "./src/scene.js?v=adc12011ef",
-    "./src/session.js": "./src/session.js?v=ef799803e5",
+    "./src/session.js": "./src/session.js?v=4ea413ef0d",
     "./vendor/three/three.core.js": "./vendor/three/three.core.js?v=d1b3990884",
     "./vendor/three/three.module.js": "./vendor/three/three.module.js?v=39285d39d3"
   }
 }
 </script>
-<link rel="stylesheet" href="style.css?v=56169f2cd3">
+<link rel="stylesheet" href="style.css?v=3a198f7af0">
 <script>
   // 手机上看不到控制台：出错时直接显示在页面上，方便截图。
   addEventListener('error', function (e) {
@@ -83,6 +83,20 @@
   </div>
 </section>
 
+<section id="report" class="panel scroll">
+  <h1 id="report-title"></h1>
+  <dl>
+    <div><dt>没进：打厚</dt><dd id="report-thick"></dd></div>
+    <div><dt>没进：打薄</dt><dd id="report-thin"></dd></div>
+    <div><dt>偏差中位数</dt><dd id="report-median"></dd></div>
+  </dl>
+  <p id="report-advice"></p>
+  <div class="actions">
+    <button id="report-next" class="primary">继续练习</button>
+    <button id="report-exit">回菜单</button>
+  </div>
+</section>
+
 <section id="summary" class="panel scroll">
   <h1 id="summary-title"></h1>
   <dl>
@@ -100,6 +114,6 @@
 <div id="rotate"><p>请把手机横过来</p></div>
 <p id="error" hidden></p>
 
-<script type="module" src="src/main.js?v=2054225890"></script>
+<script type="module" src="src/main.js?v=13b083868c"></script>
 </body>
 </html>

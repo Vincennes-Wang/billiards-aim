@@ -17,6 +17,8 @@ export const CONFIG = {
     hard: { label: '挑战', cutAngleDeg: [30, 60], objectToPocket: [750, 1000], cueToGhost: [400, 1000], offAxisDeg: 15 },
   },
 
+  questionsPerReport: 10, // 练习每几题出一次小结
+
   // 击球动画。速度：毫米/秒；时间：秒。
   motion: { cueSpeed: 1500, minObjectSpeed: 500, maxLegTime: 1.5, dropTime: 0.15, pause: 0.35 },
 

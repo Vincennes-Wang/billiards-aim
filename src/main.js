@@ -1,26 +1,28 @@
 import { CONFIG } from './config.js';
 import {
   DEG, LEFT, RIGHT, makeLayout, initialAim, aimDeviation, aimTolerance,
-  randomLayout, layoutTolerance, hitThickness,
+  randomLayout, layoutTolerance, hitThickness, coverageLabel,
 } from './geometry.js';
 import { planShot, pocketInView } from './motion.js';
 import { LESSON, lessonLayout } from './lesson.js';
 import { createScene } from './scene.js';
 import { attachDrag, lockPage } from './input.js';
-import { summarize, formatDeviation, isPass, resultText } from './session.js';
+import { summarize, formatDeviation, isPass, resultText, practiceReport } from './session.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage');
 const scene = createScene(canvas, CONFIG);
 const tolerance = aimTolerance(CONFIG);
 
-// phase：menu 菜单 / teach 课程讲解 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果 / summary 整组结果
+// phase：menu 菜单 / teach 课程讲解 / aiming 瞄准中 / rolling 球在滚动 / result 单次结果
+//        report 练习小结 / summary 精度测试整组结果
 // mode：lesson 入门课 / practice 判断练习（藏起假想球）/ test 精度测试（阶段 0）
 const state = {
   phase: 'menu', mode: 'test', viewKey: 'low', speed: 'coarse',
   layout: makeLayout(RIGHT, CONFIG), aim: 0, startedAt: 0, trials: [], voided: false,
   // 练习：本次第几题、进了几题。只算每题的第一次，只留在内存里。
   levelKey: 'easy', question: 0, potted: 0, retrying: false,
+  answers: [], // 上次小结之后每题的第一次结果，也只留在内存里
   hint: 0, // 本题用到的提示：0 没有，1 进球线，2 假想球
   step: 0, // 入门课第几步（从 0 数）
 };
@@ -49,6 +51,7 @@ function draw() {
 function setPhase(phase) {
   state.phase = phase;
   document.body.dataset.phase = phase;
+  draw(); // 放大图和瞄准线是否显示取决于 phase
 }
 
 function setSpeed(speed) {
@@ -145,8 +148,30 @@ const nextQuestion = () => startQuestion(randomLayout(CONFIG.levels[state.levelK
 
 function startPractice(levelKey) {
   setMode('practice');
-  Object.assign(state, { levelKey, question: 0, potted: 0, viewKey: 'stand' });
+  Object.assign(state, { levelKey, question: 0, potted: 0, answers: [], viewKey: 'stand' });
   nextQuestion();
+}
+
+const ADVICE = {
+  thick: '没进的球多数打厚：瞄准点再离红球中心远一点。',
+  thin: '没进的球多数打薄：瞄准点再靠近红球中心一点。',
+  mixed: '厚薄都有，没有固定偏向。先想清楚进球线，再找假想球中心。',
+  hinted: '多数题用了提示。下一组先自己想，再看提示核对。',
+};
+
+function showReport() {
+  const r = practiceReport(state.answers);
+  const levels = Object.values(CONFIG.levels);
+  const harder = levels[levels.indexOf(CONFIG.levels[state.levelKey]) + 1];
+  $('report-title').textContent = `这 ${r.total} 题，自己打进 ${r.potted} 球`
+    + (r.hinted ? `（${r.hinted} 题用了提示，不计）` : '');
+  $('report-thick').textContent = `${r.thick} 次`;
+  $('report-thin').textContent = `${r.thin} 次`;
+  $('report-median').textContent = r.medianAbs === null ? '—' : `${r.medianAbs.toFixed(1)} 毫米`;
+  $('report-advice').textContent = ADVICE[r.advice]
+    ?? (harder ? `很准，可以试试“${harder.label}”。` : '很准，最难的一档也难不住你。');
+  state.answers = [];
+  setPhase('report');
 }
 
 function shoot() {
@@ -178,6 +203,9 @@ const THICKNESS = { thick: '打厚了', thin: '打薄了', left: '偏左', right
 function showAnswer({ hit, potted, end }) {
   const { layout } = state;
   const deviation = aimDeviation(layout.cue, layout.ghost, state.aim);
+  const thickness = hitThickness(layout, deviation);
+  if (state.mode === 'practice' && !state.retrying)
+    state.answers.push({ deviation, thickness, potted, hinted: state.hint > 0 });
   const allowed = layoutTolerance(layout, CONFIG).toFixed(1);
 
   scene.showHint(0);
@@ -185,10 +213,10 @@ function showAnswer({ hit, potted, end }) {
   scene.showAnswer({ object: layout.object, pocket: layout.pocket, contact: hit?.contact, end });
 
   const size = Math.abs(deviation).toFixed(1);
-  const how = size === '0.0' ? '正中' : `${THICKNESS[hitThickness(layout, deviation)]} ${size} 毫米`;
+  const how = size === '0.0' ? '正中' : `${THICKNESS[thickness]} ${size} 毫米`;
   $('result-deviation').textContent = potted ? '进了' : hit ? '没进' : '没碰到目标球';
   $('result-detail').textContent = state.mode === 'lesson' ? lessonFeedback(potted, deviation)
-    : `${how} · 允许 ±${allowed} · 切角 ${Math.round(layout.cutAngle / DEG)}°`;
+    : `${how} · 允许 ±${allowed} · 切角 ${Math.round(layout.cutAngle / DEG)}°，应打${coverageLabel(layout.cutAngle)}`;
   $('result').dataset.pass = String(potted);
   // 目标球往右走时，放大图放左边，不挡路线。
   $('inset').dataset.side = layout.cutSide === RIGHT ? 'left' : 'right';
@@ -321,7 +349,10 @@ $('nudge-left').addEventListener('click', () => rotateAim(-CONFIG.nudgeDeg));
 $('nudge-right').addEventListener('click', () => rotateAim(CONFIG.nudgeDeg));
 $('confirm').addEventListener('click', confirmAim);
 $('next').addEventListener('click', () => {
-  if (state.mode === 'practice') nextQuestion();
+  if (state.mode === 'practice') {
+    if (state.answers.length >= CONFIG.questionsPerReport) showReport();
+    else nextQuestion();
+  }
   else if (state.mode === 'lesson') lessonNext();
   else if (state.trials.length < CONFIG.trialsPerSet) startTrial();
   else showSummary();
@@ -349,6 +380,8 @@ $('hint').addEventListener('click', () => {
 });
 $('view').addEventListener('click', () => setView(state.viewKey === 'stand' ? 'low' : 'stand'));
 $('exit').addEventListener('click', () => setPhase('menu'));
+$('report-next').addEventListener('click', nextQuestion);
+$('report-exit').addEventListener('click', () => setPhase('menu'));
 $('copy').addEventListener('click', copyResult);
 $('again').addEventListener('click', () => setPhase('menu'));
 $('intro-count').textContent = CONFIG.trialsPerSet;

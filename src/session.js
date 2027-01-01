@@ -39,3 +39,26 @@ export function resultText({ viewLabel, trials, tolerance, device }) {
     ...trials.map((t, i) => `${i + 1}. ${formatDeviation(t.deviation)}，${t.seconds.toFixed(1)} 秒`),
   ].join('\n');
 }
+
+/**
+ * 判断练习每 10 题的小结。每题只记第一次；用过提示的题不参与统计。
+ * thick / thin 只数没进的球。advice 是建议的代号，文字在 main.js。
+ */
+export function practiceReport(questions) {
+  const own = questions.filter((q) => !q.hinted);
+  const missed = own.filter((q) => !q.potted);
+  const count = (kind) => missed.filter((q) => q.thickness === kind).length;
+  const potted = own.length - missed.length;
+  const thick = count('thick'), thin = count('thin');
+
+  let advice = 'mixed';
+  if (own.length < questions.length / 2) advice = 'hinted';
+  else if (potted >= own.length * 0.8) advice = 'good';
+  else if (thick >= 2 && thick >= 2 * thin) advice = 'thick';
+  else if (thin >= 2 && thin >= 2 * thick) advice = 'thin';
+
+  return {
+    total: questions.length, hinted: questions.length - own.length, potted, thick, thin, advice,
+    medianAbs: own.length ? median(own.map((q) => Math.abs(q.deviation))) : null,
+  };
+}

@@ -130,6 +130,16 @@ export function cushionDistance(ball, angle, config) {
   );
 }
 
+/** 厚度：从瞄准方向看，目标球被盖住的宽度比例。0° 为 1（全厚），30° 为 1/2。 */
+export const coverage = (cutAngle) => 1 - Math.sin(cutAngle);
+
+const EIGHTHS = ['1/8', '1/8', '1/4', '3/8', '1/2', '5/8', '3/4', '7/8'];
+/** 取最接近的八分之几。 */
+export function coverageLabel(cutAngle) {
+  const n = Math.round(coverage(cutAngle) * 8);
+  return n >= 8 ? '全厚' : ` ${EIGHTHS[n]} 厚`; // 数字前留空格，可直接接在“应打”后面
+}
+
 /** 偏差的含义：thick 打厚、thin 打薄；切角小于 1° 时只分 left / right。 */
 export function hitThickness(layout, deviation) {
   if (layout.cutAngle < DEG) return deviation > 0 ? 'right' : 'left';
