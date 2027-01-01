@@ -6,7 +6,7 @@ const toWorld = (p, height = 0) => new THREE.Vector3(p.x, height, -p.y);
 
 const COLORS = {
   background: 0x15181c, cloth: 0x1f7a5c, rail: 0x5a3a24, pocket: 0x050505,
-  cue: 0xf6f1e3, object: 0xd9432f, ghost: 0xffffff, mark: 0xd4007f, sight: 0xffe600,
+  cue: 0xf6f1e3, object: 0xd9432f, ghost: 0xffffff, mark: 0xd4007f, sight: 0xffe600, yours: 0xffb000,
 };
 
 export function createScene(canvas, config) {
@@ -32,25 +32,39 @@ export function createScene(canvas, config) {
   cloth.position.set(length / 2, 0, -width / 2);
   scene.add(cloth);
 
+  // 库边在四个角袋处断开。袋口两端离台角 mouth 毫米。
   const railMaterial = new THREE.MeshLambertMaterial({ color: COLORS.rail });
   const T = 100, H = 37;
+  const mouth = config.pocket.cornerWidth * Math.SQRT1_2;
   for (const [w, d, x, y] of [
-    [length + 2 * T, T, length / 2, -T / 2],
-    [length + 2 * T, T, length / 2, width + T / 2],
-    [T, width, -T / 2, width / 2],
-    [T, width, length + T / 2, width / 2],
+    [length - 2 * mouth, T, length / 2, -T / 2],
+    [length - 2 * mouth, T, length / 2, width + T / 2],
+    [T, width - 2 * mouth, -T / 2, width / 2],
+    [T, width - 2 * mouth, length + T / 2, width / 2],
   ]) {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), railMaterial);
     rail.position.set(x, H / 2, -y);
     scene.add(rail);
   }
 
-  const pocket = new THREE.Mesh(
-    new THREE.CircleGeometry(config.pocket.cornerWidth / 2, 48),
-    new THREE.MeshBasicMaterial({ color: COLORS.pocket }),
-  );
-  pocket.rotation.x = -Math.PI / 2;
-  scene.add(pocket);
+  // 角袋：黑色底 + 只画内壁的圆筒 + 木色边圈。
+  const black = new THREE.MeshBasicMaterial({ color: COLORS.pocket });
+  const inner = new THREE.MeshBasicMaterial({ color: COLORS.pocket, side: THREE.BackSide });
+  for (const x of [0, length]) for (const y of [0, width]) {
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(mouth, 48), black);
+    hole.rotation.x = -Math.PI / 2;
+    hole.position.set(x, 0.5, -y);
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(mouth, mouth, H, 48, 1, true), inner);
+    wall.position.set(x, H / 2, -y);
+    // 边圈只画台面外的 270°，不盖住袋口。
+    const start = { '0,0': 90, '1,0': 180, '0,1': 0, '1,1': 270 }[`${+(x > 0)},${+(y > 0)}`];
+    const rim = new THREE.Mesh(
+      new THREE.RingGeometry(mouth, T, 48, 1, start * Math.PI / 180, 1.5 * Math.PI), railMaterial,
+    );
+    rim.rotation.x = -Math.PI / 2;
+    rim.position.set(x, H - 0.5, -y);
+    scene.add(hole, wall, rim);
+  }
 
   const sphere = new THREE.SphereGeometry(r, 96, 64);
   const ball = (color) => {
@@ -63,22 +77,76 @@ export function createScene(canvas, config) {
   const ghost = ball(COLORS.ghost);
   Object.assign(ghost.material, { transparent: true, opacity: 0.4, depthWrite: false });
 
-  // 假想球中心标记：白点 + 0.5 毫米宽的竖线。始终朝向镜头，不被球挡住。
-  const mark = new THREE.Group();
-  const flat = (geometry, color, order) => {
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-      color, depthTest: false, transparent: true,
-    }));
-    mesh.renderOrder = order;
-    mark.add(mesh);
+  // 练习答案：你的碰撞位置。
+  const yours = ball(COLORS.yours);
+  Object.assign(yours.material, { transparent: true, opacity: 0.45, depthWrite: false });
+
+  // 球心标记：圆点 + 0.5 毫米宽的竖线。始终朝向镜头，不被球挡住。
+  const centerMark = (dotColor, lineColor, order) => {
+    const group = new THREE.Group();
+    const flat = (geometry, color, renderOrder) => {
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+        color, depthTest: false, transparent: true,
+      }));
+      mesh.renderOrder = renderOrder;
+      group.add(mesh);
+    };
+    flat(new THREE.CircleGeometry(4, 48), dotColor, order);
+    flat(new THREE.PlaneGeometry(0.5, 36), lineColor, order + 1);
+    scene.add(group);
+    return group;
   };
-  flat(new THREE.CircleGeometry(4, 48), 0xffffff, 10);
-  flat(new THREE.PlaneGeometry(0.5, 36), COLORS.mark, 11);
-  scene.add(mark);
+  const mark = centerMark(0xffffff, COLORS.mark, 10);
+  const yourMark = centerMark(COLORS.yours, COLORS.yours, 12);
+
+  // 台面上的路线：3 毫米宽的细条。
+  const path = (color, height) => {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 0.2, 3), new THREE.MeshBasicMaterial({ color }),
+    );
+    scene.add(mesh);
+    return (from, to) => {
+      mesh.visible = Boolean(from);
+      if (!from) return;
+      const a = toWorld(from, height), b = toWorld(to, height);
+      mesh.scale.x = Math.max(a.distanceTo(b), 0.01);
+      mesh.position.copy(a).add(b).multiplyScalar(0.5);
+      mesh.rotation.y = Math.atan2(to.y - from.y, to.x - from.x);
+    };
+  };
+  const correctPath = path(0xffffff, 0.8);
+  const yourPath = path(COLORS.yours, 1.2);
 
   const sight = new THREE.Color(COLORS.sight);
   const background = new THREE.Color(COLORS.background);
   let view = config.views.stand;
+  const topCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 10, 1000);
+
+  // 俯视放大图：正确瞄准方向朝上，以两球中点为中心。rect 是物理像素。
+  function renderInset(layout, rect) {
+    const span = 140; // 画面高度对应的毫米数
+    const halfW = (span / 2) * (rect.width / rect.height);
+    Object.assign(topCamera, { left: -halfW, right: halfW, top: span / 2, bottom: -span / 2 });
+    topCamera.updateProjectionMatrix();
+    const middle = toWorld({
+      x: (layout.object.x + layout.ghost.x) / 2, y: (layout.object.y + layout.ghost.y) / 2,
+    });
+    topCamera.position.copy(middle).setY(500);
+    topCamera.up.copy(toWorld({ x: Math.cos(layout.aimAngle), y: Math.sin(layout.aimAngle) }));
+    topCamera.lookAt(middle);
+    for (const m of [mark, yourMark]) {
+      m.quaternion.copy(topCamera.quaternion);
+      m.scale.setScalar(0.5);
+    }
+    const y = canvas.height - rect.top - rect.height;
+    renderer.setScissorTest(true);
+    renderer.setScissor(rect.left, y, rect.width, rect.height);
+    renderer.setViewport(rect.left, y, rect.width, rect.height);
+    renderer.setClearColor(background);
+    renderer.render(scene, topCamera);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, canvas.width, canvas.height);
+  }
 
   return {
     setLayout(layout) {
@@ -86,7 +154,21 @@ export function createScene(canvas, config) {
       object.position.copy(toWorld(layout.object, r));
       ghost.position.copy(toWorld(layout.ghost, r));
       mark.position.copy(ghost.position);
-      pocket.position.copy(toWorld(layout.pocket, 0.5));
+    },
+
+    /** 练习瞄准时藏起假想球。 */
+    showGhost(visible) { ghost.visible = mark.visible = visible; },
+
+    /** 练习答案。null 表示清除；contact 为 null 表示没碰到目标球。 */
+    showAnswer(answer) {
+      const contact = answer?.contact;
+      yours.visible = yourMark.visible = Boolean(contact);
+      if (contact) {
+        yours.position.copy(toWorld(contact, r));
+        yourMark.position.copy(yours.position);
+      }
+      correctPath(answer?.object, answer?.pocket);
+      yourPath(contact && answer.object, answer?.end);
     },
 
     setView(next) { view = next; },
@@ -101,7 +183,8 @@ export function createScene(canvas, config) {
 
     bufferSize: () => `${canvas.width}×${canvas.height}`,
 
-    render(layout, aimAngle) {
+    /** inset：俯视放大图的位置（CSS 像素），null 表示不画。 */
+    render(layout, aimAngle, inset = null) {
       const at = (d) => ({
         x: layout.cue.x + d * Math.cos(aimAngle),
         y: layout.cue.y + d * Math.sin(aimAngle),
@@ -110,7 +193,10 @@ export function createScene(canvas, config) {
       camera.lookAt(toWorld(at(view.lookAhead), r));
       camera.fov = verticalFov(view.hfovDeg, camera.aspect);
       camera.updateProjectionMatrix();
-      mark.quaternion.copy(camera.quaternion);
+      for (const m of [mark, yourMark]) {
+        m.quaternion.copy(camera.quaternion);
+        m.scale.setScalar(1);
+      }
 
       renderer.setClearColor(background);
       renderer.render(scene, camera);
@@ -121,6 +207,14 @@ export function createScene(canvas, config) {
       renderer.setClearColor(sight);
       renderer.clear();
       renderer.setScissorTest(false);
+
+      if (inset) {
+        const k = canvas.width / canvas.clientWidth;
+        renderInset(layout, {
+          left: Math.round(inset.left * k), top: Math.round(inset.top * k),
+          width: Math.round(inset.width * k), height: Math.round(inset.height * k),
+        });
+      }
     },
   };
 }

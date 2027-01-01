@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#15181c">
-<title>台球瞄准 · 精度测试</title>
+<title>台球瞄准练习</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <script>
@@ -21,11 +21,15 @@
 <canvas id="stage"></canvas>
 
 <p id="progress"></p>
+<button id="exit">退出</button>
+
+<div id="inset"><p><span class="white">白</span> 正确位置　<span class="yours">橙</span> 你的位置</p></div>
 
 <div id="controls">
   <div class="group" role="group" aria-label="拖动速度">
     <button id="coarse" aria-pressed="true">粗调</button>
     <button id="fine" aria-pressed="false">微调</button>
+    <button id="view" aria-label="切换视角">俯身</button>
   </div>
   <div class="group">
     <button id="nudge-left" aria-label="向左微调">◀</button>
@@ -35,7 +39,10 @@
 </div>
 
 <section id="menu" class="panel scroll">
-  <h1>瞄准精度测试</h1>
+  <h1>台球瞄准练习</h1>
+  <p>自己判断瞄哪里，确认后看答案。按理想碰撞计算，未计球之间的摩擦。</p>
+  <button id="practice" class="primary">开始练习</button>
+  <h2>精度测试</h2>
   <p>拖动屏幕，让黄线对准半透明假想球的中心标记。每组 <span id="intro-count"></span> 次，偏差不超过 <span id="intro-tolerance"></span> 毫米为合格。</p>
   <div id="views"></div>
 </section>
@@ -45,7 +52,10 @@
     <strong id="result-deviation"></strong>
     <span id="result-detail"></span>
   </div>
-  <button id="next" class="primary">下一次</button>
+  <div class="group">
+    <button id="retry">再试一次</button>
+    <button id="next" class="primary">下一次</button>
+  </div>
 </section>
 
 <section id="summary" class="panel scroll">

@@ -21,25 +21,52 @@ export function cuePosition({ ghost, object, cutAngle, cutSide, distance }) {
   return move(ghost, aimAngle, -distance);
 }
 
-/**
- * 角袋袋口中心。袋口线与 45° 轴线垂直，宽 w 时离台角 w/2。
- * 45° 进袋时，一个角袋只放得下一种切向，所以左切、右切各用一个角袋。
- */
-export function cornerPocket(cutSide, config) {
+const cornerAxis = (corner) => (corner === LEFT ? 45 : -45) * DEG; // 袋口指向台内的方向
+
+/** 角袋袋口中心。袋口线与 45° 轴线垂直，宽 w 时离台角 w/2。LEFT、RIGHT 各指一个角袋。 */
+export function cornerPocket(corner, config) {
   const inset = (config.pocket.cornerWidth / 2) * Math.SQRT1_2;
-  return { x: inset, y: cutSide === LEFT ? inset : config.table.width - inset };
+  return { x: inset, y: corner === LEFT ? inset : config.table.width - inset };
 }
 
+/** 按参数摆球。offAxis：进袋方向偏离袋口轴线的角度。 */
+export function buildLayout(
+  { corner, cutSide, cutAngle, offAxis, objectToPocket, cueToGhost }, config,
+) {
+  const pocket = cornerPocket(corner, config);
+  const object = move(pocket, cornerAxis(corner) + offAxis, objectToPocket);
+  const ghost = ghostPosition(object, pocket, config.ballDiameter);
+  const cue = cuePosition({ ghost, object, cutAngle, cutSide, distance: cueToGhost });
+  return {
+    corner, cutSide, cutAngle, offAxis, pocket, object, ghost, cue,
+    aimAngle: angleFromTo(cue, ghost),
+  };
+}
+
+/** 精度测试的固定球局。正对袋口时，一个角袋只放得下一种切向，所以左右切各用一个角袋。 */
 export function makeLayout(cutSide, config) {
   const { cutAngleDeg, objectToPocket, cueToGhost } = config.layout;
-  const pocket = cornerPocket(cutSide, config);
-  const axis = (cutSide === LEFT ? 45 : -45) * DEG; // 袋口指向台内的方向
-  const object = move(pocket, axis, objectToPocket);
-  const ghost = ghostPosition(object, pocket, config.ballDiameter);
-  const cue = cuePosition({
-    ghost, object, cutAngle: cutAngleDeg * DEG, cutSide, distance: cueToGhost,
-  });
-  return { cutSide, pocket, object, ghost, cue, aimAngle: angleFromTo(cue, ghost) };
+  return buildLayout({
+    corner: cutSide, cutSide, cutAngle: cutAngleDeg * DEG, offAxis: 0, objectToPocket, cueToGhost,
+  }, config);
+}
+
+/** 在范围内随机摆球，放不进台面就重抽。 */
+export function randomLayout(level, config, random = Math.random) {
+  const pick = ([min, max]) => min + (max - min) * random();
+  const side = () => (random() < 0.5 ? LEFT : RIGHT);
+  for (let i = 0; i < 1000; i++) {
+    const layout = buildLayout({
+      corner: side(),
+      cutSide: side(),
+      cutAngle: pick(level.cutAngleDeg) * DEG,
+      offAxis: pick([-level.offAxisDeg, level.offAxisDeg]) * DEG,
+      objectToPocket: pick(level.objectToPocket),
+      cueToGhost: pick(level.cueToGhost),
+    }, config);
+    if ([layout.cue, layout.object, layout.ghost].every((b) => isOnTable(b, config))) return layout;
+  }
+  throw new Error('球局参数放不进台面，请检查 config.js');
 }
 
 export function isOnTable(ball, config) {
@@ -48,12 +75,60 @@ export function isOnTable(ball, config) {
     && ball.y >= r && ball.y <= config.table.width - r;
 }
 
-/** 瞄准线允许偏离假想球中心多少毫米，目标球仍能进袋。假设正对袋口。 */
-export function aimTolerance(config) {
-  const { cutAngleDeg, objectToPocket } = config.layout;
-  const margin = (config.pocket.cornerWidth - config.ballDiameter) / 2;
-  const maxObjectAngle = Math.atan(margin / objectToPocket);
-  return config.ballDiameter * Math.cos(cutAngleDeg * DEG) * Math.sin(maxObjectAngle);
+/** 球心偏离袋口中心多少毫米仍能进。进袋方向越斜，有效袋口越窄。 */
+const pocketMargin = (offAxis, config) =>
+  (config.pocket.cornerWidth * Math.cos(offAxis) - config.ballDiameter) / 2;
+
+/** 瞄准线允许偏离假想球中心多少毫米，目标球仍能进袋（近似，误差在 6% 内）。 */
+export function layoutTolerance(layout, config) {
+  const maxObjectAngle = Math.atan(
+    pocketMargin(layout.offAxis, config) / dist(layout.object, layout.pocket),
+  );
+  return config.ballDiameter * Math.cos(layout.cutAngle) * Math.sin(maxObjectAngle);
+}
+
+/** 精度测试固定球局的容差。 */
+export const aimTolerance = (config) => layoutTolerance(makeLayout(LEFT, config), config);
+
+/**
+ * 母球沿 aimAngle 直线走，碰到目标球时的位置和目标球的去向。碰不到返回 null。
+ * 不计摩擦：目标球沿两球心连线走。
+ */
+export function strike(cue, object, aimAngle, ballDiameter) {
+  const dx = object.x - cue.x, dy = object.y - cue.y;
+  const along = dx * Math.cos(aimAngle) + dy * Math.sin(aimAngle);
+  const across = dx * Math.sin(aimAngle) - dy * Math.cos(aimAngle); // 正 = 目标球在右
+  if (along <= 0 || Math.abs(across) >= ballDiameter) return null;
+  const contact = move(cue, aimAngle, along - Math.sqrt(ballDiameter ** 2 - across ** 2));
+  return { contact, objectAngle: angleFromTo(contact, object) };
+}
+
+/** 目标球的路线能否整颗通过袋口。 */
+export function isPotted(layout, hit, config) {
+  if (!hit) return false;
+  const { object, pocket, corner } = layout;
+  const dx = pocket.x - object.x, dy = pocket.y - object.y;
+  const c = Math.cos(hit.objectAngle), s = Math.sin(hit.objectAngle);
+  if (dx * c + dy * s <= 0) return false;
+  const miss = Math.abs(dx * s - dy * c);
+  const offAxis = hit.objectAngle - (cornerAxis(corner) + Math.PI);
+  return miss <= pocketMargin(offAxis, config);
+}
+
+/** 从 ball 沿 angle 走多远碰到库边（球心离库边半个球径）。 */
+export function cushionDistance(ball, angle, config) {
+  const r = config.ballDiameter / 2;
+  const limit = (p, v, size) => (v > 1e-12 ? (size - r - p) / v : v < -1e-12 ? (r - p) / v : Infinity);
+  return Math.min(
+    limit(ball.x, Math.cos(angle), config.table.length),
+    limit(ball.y, Math.sin(angle), config.table.width),
+  );
+}
+
+/** 偏差的含义：thick 打厚、thin 打薄；切角小于 1° 时只分 left / right。 */
+export function hitThickness(layout, deviation) {
+  if (layout.cutAngle < DEG) return deviation > 0 ? 'right' : 'left';
+  return deviation * layout.cutSide > 0 ? 'thick' : 'thin';
 }
 
 /** 瞄准线到假想球中心的垂直距离。正 = 瞄准线偏右，负 = 偏左。 */

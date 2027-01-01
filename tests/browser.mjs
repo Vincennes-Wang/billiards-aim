@@ -7,6 +7,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CONFIG } from '../src/config.js';
+import { DEG, dist, randomLayout } from '../src/geometry.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHOTS = join(ROOT, 'screenshots');
@@ -25,6 +27,10 @@ const server = createServer(async (req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = process.argv[2] ?? `http://127.0.0.1:${server.address().port}/`;
 
+await mkdir(SHOTS, { recursive: true });
+
+/** 每部分用独立的 Chrome，互不影响，可以同时运行。 */
+async function inChrome(part) {
 const profile = await mkdtemp(join(tmpdir(), 'billiards-chrome-'));
 const chrome = spawn(CHROME, [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
@@ -110,80 +116,161 @@ try {
   };
   const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg}：实际 ${a}，期望 ${b}`);
 
-  await mkdir(SHOTS, { recursive: true });
   for (const d of ['Page', 'Runtime', 'Log', 'Network']) await send(`${d}.enable`);
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await viewport(844, 390);
   await send('Page.navigate', { url });
   for (let i = 0; i < 100 && !(await run(`document.body?.dataset.phase === 'menu'`)); i++) await sleep(100);
   assert.equal(await phase(), 'menu', `页面没有启动：${problems.join('\n')}`);
-  await shot('0-menu');
   assert.deepEqual(await run(`[stage.width, stage.height]`), [2532, 1170], '画布应为完整物理像素');
 
+  await part({ run, viewport, touch, tap, drag, shot, text, phase, deviation, near });
+
+  const origin = new URL(url).origin;
+  const external = requests.filter((u) => /^(https?|wss?):/.test(u) && new URL(u).origin !== origin);
+  assert.deepEqual(external, [], '不应请求外部域名');
+  assert.deepEqual(problems, [], '控制台不应有报错或警告');
+  return requests.length;
+} finally {
+  ws?.close();
+  chrome.removeAllListeners('exit');
+  const gone = new Promise((r) => chrome.once('exit', r));
+  chrome.kill();
+  await Promise.race([gone, sleep(3000)]);
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+}
+
+const precision = (key) => async ({ run, viewport, tap, drag, shot, text, phase, deviation, near }) => {
   // 固定随机数：右切，初始瞄准偏左 3.8°。加载后再改，避免影响 Three.js 初始化。
   await run('Math.random = () => 0.6; 0');
   const start = -1000 * Math.sin(3.8 * Math.PI / 180);
 
-  for (const key of ['stand', 'low']) {
-    await tap(`[data-view=${key}]`);
-    assert.equal(await phase(), 'aiming');
-    await shot(`${key}-1-start`);
-    await tap('#confirm');
-    near(await deviation(), start, 0.01, `${key} 初始偏差`);
-    await tap('#next');
+  await tap(`[data-view=${key}]`);
+  assert.equal(await phase(), 'aiming');
+  await shot(`${key}-1-start`);
+  await tap('#confirm');
+  near(await deviation(), start, 0.01, `${key} 初始偏差`);
+  await tap('#next');
 
-    await drag(38); // 粗调 38 px × 0.1° = 3.8°，正好对准
-    await shot(`${key}-2-aimed`);
-    await tap('#confirm');
-    near(await deviation(), 0, 0.01, `${key} 粗调后`);
-    assert.match(await text('#result-detail'), /^合格/);
-    await shot(`${key}-3-result`);
-    await tap('#next');
+  await drag(38); // 粗调 38 px × 0.1° = 3.8°，正好对准
+  await shot(`${key}-2-aimed`);
+  await tap('#confirm');
+  near(await deviation(), 0, 0.01, `${key} 粗调后`);
+  assert.match(await text('#result-detail'), /^合格/);
+  await shot(`${key}-3-result`);
+  await tap('#next');
 
+  await drag(38);
+  await tap('#fine');
+  await drag(20); // 微调 20 px × 0.005° = 0.1° = 1.745 毫米
+  await tap('#nudge-right');
+  await tap('#nudge-right');
+  await tap('#nudge-left'); // 净右移 0.005°
+  await tap('#confirm');
+  near(await deviation(), 1000 * Math.sin(0.105 * Math.PI / 180), 0.01, `${key} 微调和按钮`);
+  assert.match(await text('#result-detail'), /^不合格/);
+  await tap('#next');
+
+  if (key === 'low') {
+    // 竖屏时提示旋转；转回后这一次重新开始，不计入成绩。
     await drag(38);
-    await tap('#fine');
-    await drag(20); // 微调 20 px × 0.005° = 0.1° = 1.745 毫米
-    await tap('#nudge-right');
-    await tap('#nudge-right');
-    await tap('#nudge-left'); // 净右移 0.005°
-    await tap('#confirm');
-    near(await deviation(), 1000 * Math.sin(0.105 * Math.PI / 180), 0.01, `${key} 微调和按钮`);
-    assert.match(await text('#result-detail'), /^不合格/);
-    await tap('#next');
-
-    if (key === 'low') {
-      // 竖屏时提示旋转；转回后这一次重新开始，不计入成绩。
+    await viewport(390, 844);
+    assert.equal(await run(`getComputedStyle(rotate).display`), 'grid');
+    await shot('4-portrait');
+    await viewport(844, 390);
+    assert.equal(await run(`getComputedStyle(rotate).display`), 'none');
+    assert.match(await text('#progress'), /第 4\/10 次/);
+  }
+  for (let i = 4; i <= 10; i++) {
+    assert.match(await text('#progress'), new RegExp(`第 ${i}/10 次`));
+    if (key === 'low' && i === 4) { // 作废后应回到初始偏差
+      await tap('#confirm');
+      near(await deviation(), start, 0.01, '竖屏作废后重新开始');
+    } else {
       await drag(38);
-      await viewport(390, 844);
-      assert.equal(await run(`getComputedStyle(rotate).display`), 'grid');
-      await shot('4-portrait');
-      await viewport(844, 390);
-      assert.equal(await run(`getComputedStyle(rotate).display`), 'none');
-      assert.match(await text('#progress'), /第 4\/10 次/);
+      await tap('#confirm');
     }
-    for (let i = 4; i <= 10; i++) {
-      assert.match(await text('#progress'), new RegExp(`第 ${i}/10 次`));
-      if (key === 'low' && i === 4) { // 作废后应回到初始偏差
-        await tap('#confirm');
-        near(await deviation(), start, 0.01, '竖屏作废后重新开始');
-      } else {
-        await drag(38);
-        await tap('#confirm');
-      }
-      await tap('#next');
-    }
-    assert.equal(await phase(), 'summary');
-    const passed = key === 'low' ? 7 : 8;
-    assert.ok((await text('#summary-title')).includes(`${passed}/10`), await text('#summary-title'));
-    const copied = await run(`document.getElementById('copy-text').value`);
-    assert.ok(copied.includes('devicePixelRatio：3') && copied.includes('844×390'));
-    await shot(`${key}-5-summary`);
-    if (key === 'low') console.log(copied, '\n');
-    await tap('#copy');
-    assert.equal(await text('#copy'), '已复制');
-    await tap('#again');
+    await tap('#next');
+  }
+  assert.equal(await phase(), 'summary');
+  const passed = key === 'low' ? 7 : 8;
+  assert.ok((await text('#summary-title')).includes(`${passed}/10`), await text('#summary-title'));
+  const copied = await run(`document.getElementById('copy-text').value`);
+  assert.ok(copied.includes('devicePixelRatio：3') && copied.includes('844×390'));
+  await shot(`${key}-5-summary`);
+  await tap('#copy');
+  assert.equal(await text('#copy'), '已复制');
+  await tap('#again');
+};
+
+const practice = async ({ run, viewport, tap, drag, shot, text, phase }) => {
+  await shot('0-menu');
+  await run('Math.random = () => 0.6; 0');
+  const l = randomLayout(CONFIG.practice, CONFIG, () => 0.6); // 与页面同一题
+  const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
+  const dragTo = (mm) => { // 拖到指定偏差（正 = 偏右）需要的粗调像素
+    const target = l.aimAngle - Math.asin(mm / dist(l.cue, l.ghost));
+    return (first - target) / DEG / CONFIG.dragDegPerPx.coarse;
+  };
+  const thickSide = l.cutSide; // 右切时偏右 = 打厚
+
+  await tap('#practice');
+  assert.equal(await phase(), 'aiming');
+  await shot('practice-1-stand');
+  await tap('#view');
+  assert.equal(await text('#view'), '站立');
+  await shot('practice-2-low');
+
+  await drag(dragTo(0));
+  await tap('#confirm');
+  assert.equal(await text('#result-deviation'), '进了');
+  assert.match(await text('#result-detail'), /^正中/);
+  await shot('practice-3-potted');
+
+  for (const [mm, word, name] of [[6, '打厚了', 'thick'], [-6, '打薄了', 'thin']]) {
+    await tap('#retry');
+    assert.equal(await phase(), 'aiming');
+    await drag(dragTo(mm * thickSide));
+    await tap('#confirm');
+    assert.equal(await text('#result-deviation'), '没进');
+    assert.ok((await text('#result-detail')).startsWith(`${word} 6.0 毫米`), await text('#result-detail'));
+    await shot(`practice-4-${name}`);
   }
 
+  await tap('#retry');
+  await drag(-l.cutSide * 200);
+  await tap('#confirm');
+  assert.equal(await text('#result-deviation'), '没碰到目标球');
+  await tap('#next');
+
+  // 练习中转屏不换题，瞄准方向不变。
+  await drag(dragTo(0));
+  await viewport(390, 844);
+  await viewport(844, 390);
+  await tap('#confirm');
+  assert.match(await text('#result-detail'), /^正中/);
+
+  // 真随机数连做 15 题，不应报错。
+  await run('{ let s = 7; Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647; } 0');
+  for (let i = 0; i < 15; i++) {
+    await tap('#next');
+    await drag((i - 7) * 4);
+    await tap('#confirm');
+    assert.equal(await phase(), 'result');
+  }
+  await viewport(568, 320);
+  assert.ok(await run(`next.getBoundingClientRect().right <= innerWidth
+    && document.getElementById('inset').getBoundingClientRect().bottom <= result.getBoundingClientRect().top`),
+  '小屏结果布局重叠或超出屏幕');
+  await shot('practice-5-small-result');
+  await tap('#next');
+  await tap('#exit');
+  assert.equal(await phase(), 'menu');
+  await shot('practice-6-small-menu');
+};
+
+const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
   // 双指缩放和拖动后，页面不能滚动或缩放。
   await tap('[data-view=low]');
   await touch('touchStart', [[300, 150], [500, 150]]);
@@ -199,19 +286,12 @@ try {
       return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()`), `${sel} 超出屏幕`);
   assert.equal(await run('document.elementFromPoint(innerWidth / 2, innerHeight - 30).id'), 'stage', '按钮挡住了瞄准线');
   await shot('5-small-screen');
+};
 
-  const origin = new URL(url).origin;
-  const external = requests.filter((u) => /^(https?|wss?):/.test(u) && new URL(u).origin !== origin);
-  assert.deepEqual(external, [], '不应请求外部域名');
-  assert.deepEqual(problems, [], '控制台不应有报错或警告');
+try {
+  const counts = await Promise.all([precision('stand'), precision('low'), practice, pageLock].map(inChrome));
   console.log(`浏览器检查通过：${url}`);
-  console.log(`请求 ${requests.length} 个，外部域名 0 个，控制台报错和警告 0 个。截图在 screenshots/`);
+  console.log(`请求 ${counts.reduce((a, b) => a + b)} 个，外部域名 0 个，控制台报错和警告 0 个。截图在 screenshots/`);
 } finally {
-  ws?.close();
-  chrome.removeAllListeners('exit');
-  const gone = new Promise((r) => chrome.once('exit', r));
-  chrome.kill();
-  await Promise.race([gone, sleep(3000)]);
   server.close();
-  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

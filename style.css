@@ -49,6 +49,8 @@ button.primary, button[aria-pressed="true"] { background: var(--accent); color: 
 }
 .panel.scroll, .panel.scroll * { touch-action: pan-y; }
 h1 { font-size: 21px; line-height: 1.25; margin-bottom: 8px; }
+h2 { margin-top: 16px; font-size: 15px; color: var(--muted); }
+#practice { width: 100%; margin-top: 12px; }
 #views, .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 #views button { flex: 1; }
 dl { display: flex; gap: 20px; }
@@ -71,7 +73,23 @@ textarea {
 #result[data-pass="true"] #result-deviation { color: #7be0a3; }
 #result[data-pass="false"] #result-deviation { color: #ff9b85; }
 
-#menu, #summary, #result, #controls, #progress { visibility: hidden; }
+#exit { position: absolute; top: max(8px, env(safe-area-inset-top)); right: var(--r); }
+/* 俯视放大图：画面由 WebGL 画在这个框的位置，这里只有边框和图例。 */
+#inset {
+  position: absolute; top: 10px; bottom: calc(var(--b) + 78px); width: 36%;
+  border: 2px solid var(--muted); border-radius: 4px; pointer-events: none;
+}
+#inset[data-side="left"] { left: var(--l); }
+#inset[data-side="right"] { right: var(--r); }
+#inset p { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 8px; background: var(--panel); font-size: 13px; }
+#inset .white { color: #fff; font-weight: 700; }
+#inset .yours { color: #ffb000; font-weight: 700; }
+
+[data-mode="test"] #view, [data-mode="test"] #retry { display: none; }
+#menu, #summary, #result, #controls, #progress, #exit, #inset { visibility: hidden; }
+[data-mode="practice"][data-phase="aiming"] #exit,
+[data-mode="practice"][data-phase="result"] #inset { visibility: visible; }
+[data-mode="practice"][data-phase="result"] #progress { display: none; }
 [data-phase="menu"] #menu, [data-phase="summary"] #summary, [data-phase="result"] #result,
 [data-phase="aiming"] #controls, [data-phase="aiming"] #progress,
 [data-phase="result"] #progress { visibility: visible; }
