@@ -28,3 +28,36 @@ export function lockPage() {
   for (const type of ['gesturestart', 'gesturechange', 'dblclick'])
     document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
 }
+
+const TAP_MARGIN = 12; // 抬起时离按钮边缘这么近（CSS 像素）仍算点中
+
+/**
+ * 按钮在手指抬起时触发。浏览器自带的 click 在手指稍微滑动后就不发了，会让人觉得要点好几次。
+ * 带 data-native-click 的按钮除外（复制需要浏览器认可的点击）。
+ */
+export function reliableTaps() {
+  const pressed = new Map(); // pointerId → 按钮
+  let handledAt = -Infinity;
+
+  document.addEventListener('pointerdown', (e) => {
+    const button = e.target.closest?.('button:not([data-native-click])');
+    if (button && e.button === 0) pressed.set(e.pointerId, button);
+  });
+  document.addEventListener('pointercancel', (e) => pressed.delete(e.pointerId));
+  document.addEventListener('pointerup', (e) => {
+    const button = pressed.get(e.pointerId);
+    pressed.delete(e.pointerId);
+    if (!button) return;
+    const r = button.getBoundingClientRect();
+    if (e.clientX < r.left - TAP_MARGIN || e.clientX > r.right + TAP_MARGIN
+      || e.clientY < r.top - TAP_MARGIN || e.clientY > r.bottom + TAP_MARGIN) return;
+    handledAt = e.timeStamp;
+    button.click();
+  });
+  // 同一次点按随后还会来一个浏览器自带的 click，拦下它，免得触发两次。键盘的 click 不受影响。
+  document.addEventListener('click', (e) => {
+    if (!e.isTrusted || e.detail === 0 || e.timeStamp - handledAt > 700) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+}

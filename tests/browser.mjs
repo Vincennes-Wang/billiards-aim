@@ -34,6 +34,8 @@ setTimeout(() => {
   process.exit(1);
 }, 90_000).unref();
 
+process.setMaxListeners(20); // 每个 Chrome 一个退出监听
+
 /** 每部分用独立的 Chrome，互不影响，可以同时运行。 */
 async function inChrome(part) {
 const profile = await mkdtemp(join(tmpdir(), 'billiards-chrome-'));
@@ -535,6 +537,37 @@ const level = (key) => async (page) => {
   }
 };
 
+/** 手指按下后滑动一点再抬起：没离开按钮就算点中一次，离开按钮不算。 */
+const sloppyTaps = async ({ run, touch, tap, text, phase }) => {
+  const slide = async (selector, dx, dy = 0) => {
+    const [x, y] = await run(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await touch('touchStart', [[x, y]]);
+    for (let i = 1; i <= 3; i++) { await touch('touchMove', [[x + dx * i / 3, y + dy * i / 3]]); await sleep(15); }
+    await touch('touchEnd', []);
+    await sleep(80);
+  };
+  await slide('#continue', 20);
+  assert.equal(await phase(), 'teach', '菜单按钮');
+  await slide('#coach-action', 0, 100);
+  assert.equal(await text('#coach-action'), '画出来', '滑出按钮再抬起不应触发');
+  for (const want of ['下一步', '放上去', '下一步', '看示范']) { // 每次正好前进一步
+    await slide('#coach-action', 20, 5);
+    assert.equal(await text('#coach-action'), want);
+  }
+  await slide('#coach-action', -20);
+  await waitText({ text }, '#coach-action', '我来试试');
+  await slide('#coach-action', 20);
+  assert.equal(await phase(), 'aiming');
+  await slide('#view', 18);
+  assert.equal(await text('#view'), '俯身');
+  await slide('#exit', 20);
+  assert.equal(await phase(), 'menu');
+  await run(`document.getElementById('continue').focus(); 0`);
+  await run(`document.getElementById('continue').click(); 0`); // 键盘和辅助功能直接发 click
+  assert.equal(await phase(), 'teach');
+};
+
 const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
   // 双指缩放和拖动后，页面不能滚动或缩放。
   await tap('[data-view=low]');
@@ -555,7 +588,7 @@ const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
 
 try {
   const counts = await Promise.all([
-    precision('stand'), precision('low'), practice, courseFirst, courseMiss, courseMixed, hints, report, pageLock,
+    precision('stand'), precision('low'), practice, courseFirst, courseMiss, courseMixed, hints, report, pageLock, sloppyTaps,
     level('medium'), level('hard'),
   ].map(inChrome));
   console.log(`浏览器检查通过：${url}`);

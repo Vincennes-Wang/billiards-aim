@@ -10,7 +10,7 @@ import {
   saveStage, startAim, startStep,
 } from './course.js';
 import { createScene } from './scene.js';
-import { attachDrag, lockPage } from './input.js';
+import { attachDrag, lockPage, reliableTaps } from './input.js';
 import { summarize, formatDeviation, isPass, resultText, practiceReport } from './session.js';
 
 const $ = (id) => document.getElementById(id);
@@ -505,6 +505,7 @@ $('intro-tolerance').textContent = tolerance.toFixed(2);
 
 attachDrag(canvas, (dx) => rotateAim(dx * CONFIG.dragDegPerPx[state.speed]));
 lockPage();
+reliableTaps();
 document.addEventListener('visibilitychange', checkInterruption);
 canvas.addEventListener('webglcontextrestored', draw);
 new ResizeObserver(resize).observe(canvas);
