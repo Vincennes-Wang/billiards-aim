@@ -124,7 +124,7 @@ try {
   await run('Math.random = () => 0.6; 0');
   const start = -1000 * Math.sin(3.8 * Math.PI / 180);
 
-  for (const key of ['stand', 'low12', 'low6']) {
+  for (const key of ['stand', 'low']) {
     await tap(`[data-view=${key}]`);
     assert.equal(await phase(), 'aiming');
     await shot(`${key}-1-start`);
@@ -151,7 +151,7 @@ try {
     assert.match(await text('#result-detail'), /^不合格/);
     await tap('#next');
 
-    if (key === 'low6') {
+    if (key === 'low') {
       // 竖屏时提示旋转；转回后这一次重新开始，不计入成绩。
       await drag(38);
       await viewport(390, 844);
@@ -163,7 +163,7 @@ try {
     }
     for (let i = 4; i <= 10; i++) {
       assert.match(await text('#progress'), new RegExp(`第 ${i}/10 次`));
-      if (key === 'low6' && i === 4) { // 作废后应回到初始偏差
+      if (key === 'low' && i === 4) { // 作废后应回到初始偏差
         await tap('#confirm');
         near(await deviation(), start, 0.01, '竖屏作废后重新开始');
       } else {
@@ -173,19 +173,19 @@ try {
       await tap('#next');
     }
     assert.equal(await phase(), 'summary');
-    const passed = key === 'low6' ? 7 : 8;
+    const passed = key === 'low' ? 7 : 8;
     assert.ok((await text('#summary-title')).includes(`${passed}/10`), await text('#summary-title'));
     const copied = await run(`document.getElementById('copy-text').value`);
     assert.ok(copied.includes('devicePixelRatio：3') && copied.includes('844×390'));
     await shot(`${key}-5-summary`);
-    if (key === 'low6') console.log(copied, '\n');
+    if (key === 'low') console.log(copied, '\n');
     await tap('#copy');
     assert.equal(await text('#copy'), '已复制');
     await tap('#again');
   }
 
   // 双指缩放和拖动后，页面不能滚动或缩放。
-  await tap('[data-view=low12]');
+  await tap('[data-view=low]');
   await touch('touchStart', [[300, 150], [500, 150]]);
   for (let i = 1; i <= 8; i++) await touch('touchMove', [[300 - i * 15, 150], [500 + i * 15, 150]]);
   await touch('touchEnd', []);

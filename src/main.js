@@ -13,7 +13,7 @@ const tolerance = aimTolerance(CONFIG);
 
 // phase：menu 选视角 / aiming 瞄准中 / result 单次结果 / summary 整组结果
 const state = {
-  phase: 'menu', viewKey: 'low6', speed: 'coarse',
+  phase: 'menu', viewKey: 'low', speed: 'coarse',
   layout: makeLayout(RIGHT, CONFIG), aim: 0, startedAt: 0, trials: [], voided: false,
 };
 state.aim = state.layout.aimAngle;

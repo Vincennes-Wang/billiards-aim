@@ -107,7 +107,7 @@ export function createScene(canvas, config) {
         y: layout.cue.y + d * Math.sin(aimAngle),
       });
       camera.position.copy(toWorld(at(-view.back), view.height));
-      camera.lookAt(toWorld(at(config.layout.cueToGhost), r));
+      camera.lookAt(toWorld(at(view.lookAhead), r));
       camera.fov = verticalFov(view.hfovDeg, camera.aspect);
       camera.updateProjectionMatrix();
       mark.quaternion.copy(camera.quaternion);

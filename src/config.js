@@ -14,10 +14,11 @@ export const CONFIG = {
   trialsPerSet: 10,
 
   // back：镜头在母球后方的水平距离；height：镜头离台面的高度。
+  // lookAhead：画面中心对准瞄准线上、母球前方多远处。只影响俯仰，不影响左右。
+  // 手机横屏约占视野 23°，所以俯身用 24°，球接近真实大小。
   views: {
-    stand: { label: '站立 50°', hfovDeg: 50, back: 1300, height: 600 },
-    low12: { label: '俯身 12°', hfovDeg: 12, back: 500, height: 95 },
-    low6: { label: '俯身 6°', hfovDeg: 6, back: 500, height: 95 },
+    stand: { label: '站立 50°', hfovDeg: 50, back: 1300, height: 600, lookAhead: 1000 },
+    low: { label: '俯身 24°', hfovDeg: 24, back: 700, height: 150, lookAhead: 285 },
   },
 
   // 手指向右拖，瞄准方向向右转。
