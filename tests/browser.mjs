@@ -126,10 +126,10 @@ try {
 
   await part({ run, viewport, touch, tap, drag, shot, text, phase, deviation, near });
 
-  // 脚本和样式都要带指纹，否则更新后可能用到缓存里的旧文件。
-  const unstamped = requests.filter((u) => /\.(js|css)(\?|$)/.test(u) && !/\?v=[0-9a-f]{10}$/.test(u));
-  assert.deepEqual(unstamped, [], '有文件没带指纹');
   const origin = new URL(url).origin;
+  // 脚本和样式都要带指纹，否则更新后可能用到缓存里的旧文件。
+  const unstamped = requests.filter((u) => new URL(u).origin === origin && /\.(js|css)(\?|$)/.test(u) && !/\?v=[0-9a-f]{10}$/.test(u));
+  assert.deepEqual(unstamped, [], '有文件没带指纹');
   const external = requests.filter((u) => /^(https?|wss?):/.test(u) && new URL(u).origin !== origin);
   assert.deepEqual(external, [], '不应请求外部域名');
   assert.deepEqual(problems, [], '控制台不应有报错或警告');
