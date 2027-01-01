@@ -17,6 +17,13 @@ export const CONFIG = {
     hard: { label: '挑战', cutAngleDeg: [30, 60], objectToPocket: [750, 1000], cueToGhost: [400, 1000], offAxisDeg: 15 },
   },
 
+  // 分角度训练：近袋、母球近，新手也能打进。每步进 practicePots 球往下走；测试 testBalls 球进 testNeeded 过关。
+  course: {
+    angles: [0, 15, 30, 45, 60],
+    objectToPocket: [120, 160], cueToGhost: [300, 450], startErrorDeg: { min: 2, max: 4 },
+    practicePots: 2, testBalls: 5, testNeeded: 4,
+  },
+
   questionsPerReport: 10, // 练习每几题出一次小结
 
   // 击球动画。速度：毫米/秒；时间：秒。
@@ -33,7 +40,7 @@ export const CONFIG = {
     low: { label: '俯身 24°', shortLabel: '俯身', hfovDeg: 24, back: 700, height: 150, lookAhead: 285 },
   },
 
-  // 入门课前两步的讲解镜头：从高处靠近看目标球和袋口。
+  // 第 1 关开头的讲解镜头：从高处靠近看目标球和袋口。
   teachView: { hfovDeg: 32, back: 300, height: 900, lookAhead: 880 },
 
   // 手指向右拖，瞄准方向向右转。

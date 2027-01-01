@@ -39,7 +39,7 @@ test('入门课的示范球局：在台面内，俯身看得到袋口', () => {
     for (const view of Object.values(CONFIG.views)) assert.ok(pocketInView(l, aim, view));
 });
 
-test('课文说“瞄目标球中心打不进”，必须属实', () => {
+test('示范球局：瞄目标球中心打不进，瞄假想球中心能进', () => {
   const l = lessonLayout(CONFIG);
   const atObject = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
   assert.equal(planShot(l, atObject, CONFIG).potted, false);
@@ -47,9 +47,7 @@ test('课文说“瞄目标球中心打不进”，必须属实', () => {
   assert.equal(planShot(l, l.aimAngle, CONFIG).potted, true);
 });
 
-test('课程共四步，前两步有操作按钮和答案', () => {
-  assert.equal(LESSON.length, 4);
-  for (const step of LESSON.slice(0, 2)) assert.ok(step.ask && step.action && step.done && step.hint);
-  for (const step of LESSON.slice(2)) assert.ok(step.ask && !step.action);
-  assert.deepEqual(LESSON.map((s) => s.hint), [1, 2, 2, 0]);
+test('讲解共两步，都有问题、按钮和答案', () => {
+  assert.deepEqual(LESSON.map((s) => s.hint), [1, 2]);
+  for (const step of LESSON) assert.ok(step.ask && step.action && step.done);
 });

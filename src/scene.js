@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three/three.module.js';
 import { potLine, verticalFov } from './geometry.js';
+import { aimOffset } from './course.js';
 
 // 几何模块的 (x, y) 对应 Three.js 的 (x, 高度, -y)，左右方向保持不变。
 const toWorld = (p, height = 0) => new THREE.Vector3(p.x, height, -p.y);
@@ -118,6 +119,34 @@ export function createScene(canvas, config) {
   const correctPath = path(0xffffff, 0.8);
   const yourPath = path(COLORS.yours, 1.2);
 
+  // 瞄点刻度：每个角度一条竖线，从红球中心的高度到球顶上方，上面标角度。始终垂直于瞄准方向。
+  const ruler = new THREE.Group();
+  const RULER_TOP = 2 * r + 5 - r; // 相对红球中心
+  const tickMaterial = (color) => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });
+  const normalTick = tickMaterial(0xffffff), targetTick = tickMaterial(0xff5fc4);
+  const ticks = config.course.angles.map((angle) => {
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(1, RULER_TOP), normalTick);
+    line.position.y = RULER_TOP / 2;
+    const picture = document.createElement('canvas');
+    picture.width = 128; picture.height = 64;
+    const pen = picture.getContext('2d');
+    Object.assign(pen, { font: '700 54px system-ui, sans-serif', textAlign: 'center', textBaseline: 'middle',
+      fillStyle: '#fff', strokeStyle: '#15181c', lineWidth: 12, lineJoin: 'round' });
+    pen.strokeText(angle, 64, 34);
+    pen.fillText(angle, 64, 34);
+    const texture = new THREE.CanvasTexture(picture);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(14, 7), new THREE.MeshBasicMaterial({
+      map: texture, depthTest: false, transparent: true,
+    }));
+    label.position.y = RULER_TOP + 4;
+    line.renderOrder = 6;
+    label.renderOrder = 7;
+    ruler.add(line, label);
+    return { angle, line, label };
+  });
+  scene.add(ruler);
+
   const sight = new THREE.Color(COLORS.sight);
   const background = new THREE.Color(COLORS.background);
   let view = config.views.stand;
@@ -139,6 +168,8 @@ export function createScene(canvas, config) {
       m.quaternion.copy(topCamera.quaternion);
       m.scale.setScalar(0.5);
     }
+    const rulerShown = ruler.visible;
+    ruler.visible = false; // 俯视图里只看球的位置
     const y = canvas.height - rect.top - rect.height;
     renderer.setScissorTest(true);
     renderer.setScissor(rect.left, y, rect.width, rect.height);
@@ -147,6 +178,7 @@ export function createScene(canvas, config) {
     renderer.render(scene, topCamera);
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, canvas.width, canvas.height);
+    ruler.visible = rulerShown;
   }
 
   return {
@@ -164,6 +196,19 @@ export function createScene(canvas, config) {
       const line = level > 0 ? potLine(layout, config) : null;
       guide(line?.from, line?.to);
       ghost.visible = mark.visible = level > 1;
+    },
+
+    /** 瞄点刻度，画在该瞄的那一侧。null 表示不画；highlight 是要标成粉色的角度。 */
+    showRuler(layout, highlight = null) {
+      ruler.visible = Boolean(layout);
+      if (!layout) return;
+      ruler.position.copy(toWorld(layout.object, r));
+      for (const { angle, line, label } of ticks) {
+        line.position.x = label.position.x = -layout.cutSide * aimOffset(angle, config);
+        line.material = angle === highlight ? targetTick : normalTick;
+        line.scale.x = angle === highlight ? 2 : 1;
+        label.material.color.set(angle === highlight ? 0xff8fd6 : 0xffffff);
+      }
     },
 
     /** 练习答案。null 表示清除；contact 为 null 表示没碰到目标球。 */
@@ -210,6 +255,8 @@ export function createScene(canvas, config) {
         m.quaternion.copy(camera.quaternion);
         m.scale.setScalar(1);
       }
+
+      ruler.rotation.y = aimAngle - Math.PI / 2;
 
       renderer.setClearColor(background);
       renderer.render(scene, camera);

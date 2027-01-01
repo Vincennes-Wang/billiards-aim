@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '../src/config.js';
-import { DEG, dist, randomLayout } from '../src/geometry.js';
-import { lessonLayout } from '../src/lesson.js';
+import { DEG, LEFT, RIGHT, dist, randomLayout } from '../src/geometry.js';
+import { STAGES, courseLayout, startAim } from '../src/course.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHOTS = join(ROOT, 'screenshots');
@@ -95,7 +95,9 @@ try {
     type, touchPoints: points.map(([x, y], i) => ({ x, y, id: i })),
   });
   const tap = async (selector) => {
-    const p = await run(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect();
+    const p = await run(`(() => { const e = document.querySelector('${selector}');
+      e.scrollIntoView({ block: 'nearest' });
+      const r = e.getBoundingClientRect();
       return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
     await touch('touchStart', [p]);
     await touch('touchEnd', []);
@@ -284,72 +286,190 @@ const practice = async (page) => {
   await shot('practice-6-small-menu');
 };
 
-/** 入门课：走完四步，包括一次打偏；再检查练习里的提示按钮。 */
-const lesson = async (page) => {
-  const { run, viewport, tap, drag, shot, text, phase } = page;
-  const pxTo = (l, mm) => { // 从目标球中心拖到指定偏差（正 = 偏右）
-    const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
-    return (first - l.aimAngle + Math.asin(mm / dist(l.cue, l.ghost))) / DEG / CONFIG.dragDegPerPx.coarse;
+/** 训练里的一球。页面的随机数固定为 0.6，这里算出同一个球局，再拖到指定偏差（正 = 打厚）。 */
+const courseBall = (page, angle, side) => {
+  const l = courseLayout(angle, side, CONFIG, () => 0.6);
+  const from = startAim(l, CONFIG, () => 0.6);
+  return async (thickMm) => {
+    const turn = from - l.aimAngle + Math.asin((thickMm * side) / dist(l.cue, l.ghost));
+    await page.drag(Math.atan2(Math.sin(turn), Math.cos(turn)) / DEG / CONFIG.dragDegPerPx.coarse);
+    await page.tap('#confirm');
+    await waitResult(page);
   };
-  const shown = (sel) => run(`getComputedStyle(document.querySelector('${sel}')).visibility === 'visible'
-    && document.querySelector('${sel}').offsetParent !== null`);
+};
+const waitText = async ({ text }, selector, want) => {
+  for (let i = 0; i < 100 && (await text(selector)) !== want; i++) await sleep(60);
+  assert.equal(await text(selector), want);
+};
+const stored = (page) => page.run('JSON.stringify({ ...localStorage })');
 
+/** 第 1 关：讲解、示范、看假想球、只看刻度、过关、存进度。 */
+const courseFirst = async (page) => {
+  const { run, tap, shot, text, phase } = page;
+  await shot('course-0-menu');
   await run('Math.random = () => 0.6; 0');
-  await tap('#lesson');
+  assert.equal(await text('#continue'), '从第 1 关开始');
+  await tap('#continue');
   assert.equal(await phase(), 'teach');
-  assert.equal(await shown('#controls'), false);
-  await shot('lesson-1a-ask');
   await tap('#coach-action');
-  await shot('lesson-1b-line');
+  await shot('course-1-line');
   await tap('#coach-action');
-  assert.equal(await text('#coach-title'), '2/4');
   await tap('#coach-action');
-  await shot('lesson-2b-ghost');
+  await shot('course-1-ghost');
+  await tap('#coach-action');
+  assert.equal(await text('#coach-title'), '第 1 关 1/4');
+  await tap('#coach-action');
+  await waitText(page, '#coach-action', '我来试试');
   await tap('#coach-action');
 
-  const demo = lessonLayout(CONFIG);
-  assert.equal(await text('#coach-title'), '3/4');
-  assert.equal(await phase(), 'aiming');
-  await shot('lesson-3-aim');
-  await tap('#confirm'); // 直接瞄目标球中心：应打不进
-  await waitResult(page);
+  let side = RIGHT; // 示范用掉了第一个右切
+  const good = async (label) => {
+    side = -side;
+    await courseBall(page, 0, side)(0);
+    assert.equal(await text('#result-deviation'), '进了');
+    assert.equal(await text('#next'), label);
+  };
+  assert.match(await text('#coach-text'), /^0°：黄线对准粉色刻度，也就是红球中心/);
+  await good('下一球'); await tap('#next');
+  await good('下一步'); await tap('#next');
+  assert.equal(await text('#coach-title'), '第 1 关 3/4');
+  await good('下一球'); await tap('#next');
+  await good('下一步'); await tap('#next');
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await text('#coach-text'), `0° · 过关：5 球进 4。第 ${i + 1} 球，已进 ${i}。`);
+    await good('下一球'); await tap('#next');
+  }
+  assert.equal(await stored(page), '{}', '没过关不应存进度');
+  await good('下一关');
+  await shot('course-1-passed');
+  assert.equal(await stored(page), '{"billiards-aim.stage":"1"}', '只存关卡号');
+  await tap('#next');
+  assert.equal(await text('#coach-title'), '第 2 关 1/4');
+  await tap('#exit');
+  assert.equal(await text('#continue'), '继续：第 2 关 30°');
+  assert.equal(await run(`document.querySelectorAll('#stages .passed').length`), 1);
+  await run('document.body.dataset.old = 1; location.reload()');
+  for (let i = 0; i < 100 && !(await run(`document.body?.dataset.phase === 'menu' && !document.body.dataset.old`)); i++) await sleep(100);
+  await waitText(page, '#continue', '继续：第 2 关 30°');
+};
+
+/** 第 2 关：没进时加辅助、错两球退回一步、示范中途退出。 */
+const courseMiss = async (page) => {
+  const { run, viewport, tap, shot, text, phase } = page;
+  const ball = (side) => courseBall(page, 30, side);
+  await run('Math.random = () => 0.6; 0');
+  await tap('[data-stage="1"]');
+  await shot('course-2-ask');
+  await tap('#coach-action');
+  await sleep(300);
+  await tap('#exit'); // 示范中途退出，旧动画不能再改页面
+  await sleep(2500);
+  assert.equal(await phase(), 'menu');
+
+  await tap('[data-stage="1"]'); // 第二次进来，示范是左切
+  await tap('#coach-action');
+  await sleep(1350);
+  await shot('course-2-demo');
+  await waitText(page, '#coach-action', '我来试试');
+  await shot('course-2-demo-done');
+  await tap('#coach-action');
+  await shot('course-2-aid2');
+  await ball(RIGHT)(0); await tap('#next');
+  await ball(LEFT)(0); await tap('#next');
+
+  await shot('course-2-aid1');
+  await ball(RIGHT)(12);
   assert.equal(await text('#result-deviation'), '没进');
-  assert.match(await text('#result-detail'), /太偏右了，往左一点/);
-  assert.equal(await run('retry.hidden'), true, '不应有两个“再试一次”');
-  await shot('lesson-3-miss');
+  assert.match(await text('#result-detail'), /太近，再往外/);
+  assert.equal(await text('#next'), '再打这一球');
+  assert.equal(await run('retry.hidden'), true);
+  await shot('course-2-miss');
   await tap('#next');
-  assert.equal(await text('#coach-title'), '3/4', '没进应留在这一步');
-  await drag(pxTo(demo, 0));
-  await tap('#confirm');
-  await waitResult(page);
-  assert.equal(await text('#result-deviation'), '进了');
-  await shot('lesson-3-potted');
+  assert.match(await text('#coach-text'), /粉色刻度/, '没进应加一级辅助');
+  await ball(RIGHT)(0);
+  assert.equal(await text('#next'), '下一球', '加了辅助的进球不算');
   await tap('#next');
+  await ball(LEFT)(0); await tap('#next');
+  await ball(RIGHT)(0); await tap('#next');
 
-  assert.equal(await text('#coach-title'), '4/4');
-  await shot('lesson-4-solo');
-  const solo = randomLayout(CONFIG.levels.easy, CONFIG, () => 0.6);
-  await drag(pxTo(solo, -8));
-  await tap('#confirm');
-  await waitResult(page);
-  assert.match(await text('#result-detail'), /太偏左了，往右一点/);
-  assert.equal(await text('#next'), '换一球');
-  await tap('#retry');
-  await drag(pxTo(solo, 0));
-  await tap('#confirm');
-  await waitResult(page);
-  assert.equal(await text('#next'), '去练习');
+  assert.match(await text('#coach-text'), /第 1 球，已进 0/);
+  await shot('course-2-test');
+  await ball(LEFT)(-12);
+  assert.match(await text('#result-detail'), /太远，再往里/);
+  await tap('#next');
+  assert.match(await text('#coach-text'), /再打这一球.*刻度/);
+  await ball(LEFT)(0); await tap('#next');
+  assert.match(await text('#coach-text'), /第 2 球，已进 0/);
+  await ball(RIGHT)(12); await tap('#next');
+  await ball(RIGHT)(0);
+  assert.equal(await text('#next'), '再练练');
+  await tap('#next');
+  assert.equal(await text('#coach-title'), '第 2 关 3/4', '错两球应退回看刻度那一步');
+  assert.equal(await stored(page), '{}');
+
+  // 小屏：文字不能超出屏幕或压到按钮。
+  await viewport(568, 320);
+  const fits = async (name) => {
+    assert.ok(await run(`coach.getBoundingClientRect().height <= 70 && exit.getBoundingClientRect().right <= innerWidth`), name);
+    await shot(name);
+  };
+  await fits('course-small-aid1');
+  await tap('#exit');
+  await shot('course-small-menu');
+  await tap('[data-stage="5"]');
+  await tap('#coach-action');
+  await fits('course-small-mixed');
+};
+
+/** 混合关：五种角度各打进一次后过关；跳关通过不改进度。 */
+const courseMixed = async (page) => {
+  const { run, tap, shot, text } = page;
+  await run('Math.random = () => 0.6; 0');
+  for (const index of [2, 3, 4]) { // 每个角度的画面各截一张
+    await tap(`[data-stage="${index}"]`);
+    await tap('#coach-action');
+    await waitText(page, '#coach-action', '我来试试');
+    await tap('#coach-action');
+    await shot(`course-${STAGES[index].angles[0]}-aid2`);
+    await tap('#exit');
+  }
+  await tap('[data-stage="5"]');
+  await tap('#coach-action');
+  await waitText(page, '#coach-action', '我来试试');
+  await shot('course-6-demo-done');
+  await tap('#coach-action');
+  let side = RIGHT; // 前三关各用掉两球，这次示范是右切
+  const seen = new Set();
+  for (let i = 0; i < 8; i++) {
+    side = -side;
+    const angle = Number((await text('#coach-text')).match(/^(\d+)°/)[1]);
+    if (i >= 4) seen.add(angle);
+    await courseBall(page, angle, side)(0);
+    assert.equal(await text('#result-deviation'), '进了', `${angle}°`);
+    if (angle >= 45) await shot(`course-6-${angle}-result`);
+    if (i < 7) await tap('#next');
+  }
+  assert.equal(seen.size, 4, '过关的四球角度应各不相同');
+  assert.equal(await text('#next'), '自由练习');
+  assert.equal(await stored(page), '{}', '跳关通过不改进度');
   await tap('#next');
   assert.equal(await text('#progress'), '入门 · 第 1 题 · 已进 0');
+};
 
-  // 提示：第一次进球线，第二次假想球；用过提示的进球不计数。
+/** 自由练习的提示：第一次进球线，第二次假想球；用过提示的进球不计数。 */
+const hints = async (page) => {
+  const { run, tap, drag, shot, text } = page;
+  await run('Math.random = () => 0.6; 0');
+  const l = randomLayout(CONFIG.levels.easy, CONFIG, () => 0.6);
+  const first = Math.atan2(l.object.y - l.cue.y, l.object.x - l.cue.x);
+  await tap('[data-level=easy]');
   await tap('#hint');
   assert.equal(await text('#progress'), '入门 · 第 1 题 · 用了提示，不计数');
   await shot('hint-1-line');
   await tap('#hint');
   assert.equal(await run('hint.disabled'), true);
   await shot('hint-2-ghost');
-  await drag(pxTo(solo, 0));
+  await drag((first - l.aimAngle) / DEG / CONFIG.dragDegPerPx.coarse);
   await tap('#confirm');
   await waitResult(page);
   assert.equal(await text('#result-deviation'), '进了');
@@ -357,17 +477,6 @@ const lesson = async (page) => {
   await tap('#next');
   assert.equal(await text('#progress'), '入门 · 第 2 题 · 已进 0');
   assert.equal(await text('#hint'), '提示');
-
-  // 小屏：顶部文字不能超出屏幕或压到底部按钮。
-  await tap('#exit');
-  await viewport(568, 320);
-  await shot('lesson-small-menu');
-  await tap('#lesson');
-  await tap('#coach-action');
-  assert.ok(await run('coach.getBoundingClientRect().height <= 64 && exit.getBoundingClientRect().right <= innerWidth'));
-  await shot('lesson-small-1b');
-  await tap('#coach-action'); await tap('#coach-action'); await tap('#coach-action');
-  await shot('lesson-small-3');
 };
 
 /** 每 10 题小结：前 2 题用提示，再进 2 球，其余打厚。 */
@@ -445,7 +554,7 @@ const pageLock = async ({ run, viewport, touch, tap, drag, shot }) => {
 
 try {
   const counts = await Promise.all([
-    precision('stand'), precision('low'), practice, lesson, report, pageLock,
+    precision('stand'), precision('low'), practice, courseFirst, courseMiss, courseMixed, hints, report, pageLock,
     level('medium'), level('hard'),
   ].map(inChrome));
   console.log(`浏览器检查通过：${url}`);
